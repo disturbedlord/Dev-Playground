@@ -1,0 +1,79 @@
+@import "tailwindcss";
+
+.container_editor_area {
+  font-size: 12px;
+  font-variant-ligatures: common-ligatures;
+  background-color: #fafafa;
+  border-radius: 3px;
+  counter-reset: line;
+}
+
+.container_editor_line_number:before {
+  position: absolute;
+  right: 100%;
+  margin-right: 12px;
+  text-align: right;
+  opacity: 0.3;
+  user-select: none;
+  counter-increment: line;
+  content: counter(line);
+}
+
+.container_editor_line_number {
+  padding-left: 20px;
+}
+
+#codeEditor pre {
+  padding: 0;
+}
+
+.Toastify__toast {
+  min-height: 10px !important;
+}
+
+#logTable th,
+td {
+  @apply p-2 border-r-2 border-r-gray-200;
+}
+
+#logTable td {
+  @apply border-b-2 border-b-gray-200;
+}
+
+.scrollbar-custom {
+  --sb-size: 9px; /* Total track / hit-target width */
+  --sb-inset: 3px; /* Transparent padding on each side (visible thumb = 6px) */
+  --sb-thumb: rgba(204, 215, 230, 0.75);
+  --sb-thumb-hover: rgb(100 116 139);
+  --sb-track: transparent;
+
+  scrollbar-gutter: stable;
+}
+
+.scrollbar-custom::-webkit-scrollbar {
+  width: var(--sb-size);
+  height: var(--sb-size);
+}
+
+.scrollbar-custom::-webkit-scrollbar-track {
+  background: var(--sb-track);
+}
+
+.scrollbar-custom::-webkit-scrollbar-thumb {
+  background-color: var(--sb-thumb);
+  border-radius: 9999px;
+  border: var(--sb-inset) solid transparent;
+  background-clip: content-box;
+}
+
+.scrollbar-custom::-webkit-scrollbar-thumb:hover {
+  background-color: var(--sb-thumb-hover);
+}
+
+/* Fallback for browsers without ::-webkit-scrollbar (e.g., Firefox) */
+@supports not selector(::-webkit-scrollbar) {
+  .scrollbar-custom {
+    scrollbar-width: thin;
+    scrollbar-color: var(--sb-thumb) var(--sb-track);
+  }
+}
