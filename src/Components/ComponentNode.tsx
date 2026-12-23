@@ -11,16 +11,14 @@
 import { Handle, NodeResizer, Position } from "@xyflow/react";
 import { memo, useEffect, useState } from "react";
 import { FaRegCircleStop, FaSkull, FaHeartPulse } from "react-icons/fa6";
-import { IoIosResize } from "react-icons/io";
 import {
   MdDeleteOutline,
   MdDragIndicator,
-  MdOpenInFull,
-  MdOutlineModeEditOutline,
 } from "react-icons/md";
 import { RiCodeBlock } from "react-icons/ri";
 import { useDesignContext } from "../Contexts/DesignContext";
 import { getTemplate } from "../Library";
+import { renderSystemIcon } from "../Library/icons";
 import { Engine } from "../Simulation/engineInstance";
 import type { ComponentData } from "../Types/design";
 import type { NodeStatsEvent, NodeViewData } from "../Types/protocol";
@@ -47,16 +45,29 @@ const ComponentNode = ({ data, selected }: ComponentNodeProps) => {
     dispatch,
     mode,
     openInspector,
-    popoutDisplay,
     simRunKey,
     selectedNodeCount,
   } = useDesignContext();
   const [isEditingLabel, setIsEditingLabel] = useState(false);
-  const [isResizing, setIsResizing] = useState(false);
+  const [draftLabel, setDraftLabel] = useState(data.label);
   const [showDataView, setShowDataView] = useState(false);
   const [dataOffset, setDataOffset] = useState({ x: 0, y: 0 });
   const [stats, setStats] = useState<NodeStatsEvent>(INITIAL_STATS);
   const [viewData, setViewData] = useState<NodeViewData | null>(null);
+
+  const commitRename = () => {
+    setIsEditingLabel(false);
+    const trimmed = draftLabel.trim();
+    if (trimmed && trimmed !== data.label) {
+      dispatch({
+        type: "node/update",
+        id: data.id,
+        patch: { label: trimmed },
+      });
+    } else {
+      setDraftLabel(data.label);
+    }
+  };
 
   const handleDataDragStart = (e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
@@ -82,7 +93,7 @@ const ComponentNode = ({ data, selected }: ComponentNodeProps) => {
   };
 
   const template = getTemplate(data.templateId);
-  const Icon = template.icon;
+  const accentColor = data.color ?? template.color;
   const isSimulating = mode === "Simulate";
   const isDisplay = data.templateId === "display";
 
@@ -116,26 +127,6 @@ const ComponentNode = ({ data, selected }: ComponentNodeProps) => {
       {/* Selection toolbar (hidden during multi-select so drag selection stays uncluttered) */}
       {selected && selectedNodeCount <= 1 && (
         <div className="absolute right-0 -top-7 flex flex-row justify-end gap-2 items-center bg-white/90 px-2 py-0.5 rounded shadow-sm border border-slate-200">
-          {!isSimulating && (
-            <button
-              type="button"
-              title="Toggle resize handles"
-              onClick={() => setIsResizing((prev) => !prev)}
-              className="cursor-pointer text-slate-700 hover:text-blue-600"
-            >
-              <IoIosResize />
-            </button>
-          )}
-          {!isSimulating && (
-            <button
-              type="button"
-              title="Rename component"
-              onClick={() => setIsEditingLabel((prev) => !prev)}
-              className="cursor-pointer text-slate-700 hover:text-blue-600"
-            >
-              <MdOutlineModeEditOutline />
-            </button>
-          )}
           <button
             type="button"
             title="Inspect config & code"
@@ -225,24 +216,27 @@ const ComponentNode = ({ data, selected }: ComponentNodeProps) => {
         </div>
       )}
 
-      {/* Main node card */}
+      {/* Resize handles placed OUTSIDE the overflow-hidden card — always visible when selected */}
+      {(isDisplay || !isSimulating) && (
+        <NodeResizer
+          color={accentColor}
+          minWidth={isDisplay ? 220 : 120}
+          minHeight={isDisplay ? 160 : 64}
+          isVisible={selected && selectedNodeCount <= 1}
+          handleStyle={{ width: 12, height: 12, borderRadius: 3 }}
+          lineStyle={{ borderWidth: 2 }}
+        />
+      )}
+
+      {/* Main node card (double-clicking the card does NOT open code editor) */}
       <div
         className={`rounded-lg flex flex-col shadow bg-white border-t-4 h-full ${
           isDisplay
             ? "overflow-hidden"
             : "justify-center items-center px-2 py-1"
         }`}
-        style={{ borderTopColor: template.color }}
-        onDoubleClick={() => openInspector(data.id)}
+        style={{ borderTopColor: accentColor }}
       >
-        {isResizing && !isSimulating && (
-          <NodeResizer
-            color={template.color}
-            minWidth={isDisplay ? 220 : 120}
-            minHeight={isDisplay ? 160 : 64}
-            isVisible={selected}
-          />
-        )}
 
         <div
           className={`flex flex-row items-center gap-1.5 w-full ${
@@ -252,53 +246,48 @@ const ComponentNode = ({ data, selected }: ComponentNodeProps) => {
           }`}
         >
           <div className="flex flex-row items-center gap-1.5 min-w-0">
-            <Icon
-              size={18}
-              style={{ color: template.color }}
-              className="shrink-0"
-            />
-            <div className="componentFont truncate">
+            {renderSystemIcon(data.iconKey, template.icon, {
+              size: 18,
+              style: { color: accentColor },
+              className: "shrink-0",
+            })}
+            <div
+              className="componentFont truncate"
+              onDoubleClick={(e) => {
+                if (isSimulating) return;
+                e.stopPropagation();
+                setDraftLabel(data.label);
+                setIsEditingLabel(true);
+              }}
+            >
               {isEditingLabel && !isSimulating ? (
                 <input
-                  className="w-full border-b border-slate-400 outline-none text-sm text-center"
-                  value={data.label}
+                  className="nodrag nopan w-full border-b border-slate-400 outline-none text-xs text-center"
+                  value={draftLabel}
                   autoFocus
-                  onBlur={() => setIsEditingLabel(false)}
+                  onBlur={commitRename}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") setIsEditingLabel(false);
+                    if (e.key === "Enter") commitRename();
+                    if (e.key === "Escape") {
+                      setDraftLabel(data.label);
+                      setIsEditingLabel(false);
+                    }
                   }}
-                  onChange={(e) =>
-                    dispatch({
-                      type: "node/update",
-                      id: data.id,
-                      patch: { label: e.target.value },
-                    })
-                  }
+                  onChange={(e) => setDraftLabel(e.target.value)}
                 />
               ) : (
-                <div className="text-sm font-semibold text-slate-800 truncate">
+                <div
+                  title="Double-click to rename"
+                  className="text-xs font-semibold text-slate-800 truncate cursor-text"
+                >
                   {data.label}
                 </div>
               )}
             </div>
           </div>
-
-          {isDisplay && (
-            <button
-              type="button"
-              title="Pop out Display UI"
-              onClick={(e) => {
-                e.stopPropagation();
-                popoutDisplay(data.id);
-              }}
-              className="text-slate-500 hover:text-blue-600 cursor-pointer shrink-0 p-0.5"
-            >
-              <MdOpenInFull size={14} />
-            </button>
-          )}
         </div>
 
-        {/* Sandboxed HTML+CSS+JS iframe for Display nodes (nodrag nopan enables clicks & typing) */}
+        {/* Sandboxed HTML+CSS+JS iframe for Display nodes (resizable directly on canvas) */}
         {isDisplay && (
           <div className="nodrag nopan flex-1 min-h-0 w-full">
             <DisplayFrame

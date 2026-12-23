@@ -69,6 +69,7 @@ export function createNodeFromTemplate(
     id,
     type: "componentNode",
     position,
+    zIndex: 2,
     data: {
       id,
       label: template.name,
@@ -97,9 +98,78 @@ export function createEdge(source: string, target: string): Edge<EdgeData> {
     source,
     target,
     type: "messageEdge",
+    zIndex: 1,
     data: {
       from: source,
       to: target,
+    },
+  };
+}
+
+/**
+ * Create a visual-only parent-child Group Box node (no simulation logic).
+ */
+export function createGroupNode(
+  position: { x: number; y: number },
+  existingNodes: Node<ComponentData>[],
+  options?: { label?: string; width?: number; height?: number; color?: string },
+): Node<ComponentData> {
+  const label = options?.label ?? "Group";
+  const id = toTechnicalName(
+    label,
+    existingNodes.map((n) => n.id),
+  );
+
+  return {
+    id,
+    type: "groupNode",
+    position,
+    zIndex: -10,
+    data: {
+      id,
+      label,
+      code: "",
+      templateId: "group",
+      color: options?.color ?? "#3B82F6",
+      config: {},
+      configSchema: [],
+    },
+    style: {
+      width: options?.width ?? 360,
+      height: options?.height ?? 240,
+    },
+  };
+}
+
+/**
+ * Create a visual-only Text Annotation node (no simulation logic).
+ */
+export function createTextNode(
+  position: { x: number; y: number },
+  existingNodes: Node<ComponentData>[],
+  initialText = "Double-click to edit text",
+): Node<ComponentData> {
+  const id = toTechnicalName(
+    "note",
+    existingNodes.map((n) => n.id),
+  );
+
+  return {
+    id,
+    type: "textNode",
+    position,
+    data: {
+      id,
+      label: initialText,
+      code: "",
+      templateId: "text",
+      color: "#0F172A",
+      config: {},
+      configSchema: [],
+    },
+    style: {
+      width: 200,
+      height: 60,
     },
   };
 }

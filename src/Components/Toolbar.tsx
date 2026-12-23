@@ -9,7 +9,12 @@ import { useState } from "react";
 import { FaPause, FaPlay, FaRedo, FaRegSave } from "react-icons/fa";
 import { FaRegCircleStop } from "react-icons/fa6";
 import { GiCardDiscard } from "react-icons/gi";
-import { MdAutoAwesomeMotion, MdRoute, MdViewTimeline } from "react-icons/md";
+import {
+  MdAutoAwesomeMotion,
+  MdMenuBook,
+  MdRoute,
+  MdViewTimeline,
+} from "react-icons/md";
 import { VscServerProcess } from "react-icons/vsc";
 import { systemExamples, type SystemExample } from "../Library/examples";
 import type { CanvasMode } from "../Types/design";
@@ -28,6 +33,7 @@ type ToolbarProps = {
   onClear: () => void;
   onToggleLogs: () => void;
   onToggleTraces: () => void;
+  onOpenApiDocs: () => void;
   onLoadExample: (example: SystemExample) => void;
 };
 
@@ -50,6 +56,7 @@ export function Toolbar({
   onClear,
   onToggleLogs,
   onToggleTraces,
+  onOpenApiDocs,
   onLoadExample,
 }: ToolbarProps) {
   const isDesign = mode === "Design";
@@ -66,7 +73,7 @@ export function Toolbar({
             isDesign
               ? "bg-[#3CB371] hover:bg-[#339e62]"
               : "bg-[#BD3039] hover:bg-[#a32830]"
-          } text-white px-4 py-2 rounded shadow cursor-pointer flex flex-row gap-2 items-center text-sm font-semibold transition-colors whitespace-nowrap shrink-0`}
+          } text-white px-4 py-2 rounded shadow cursor-pointer flex flex-row gap-2 items-center text-xs font-semibold transition-colors whitespace-nowrap shrink-0`}
         >
           {isDesign ? (
             <VscServerProcess size={16} />
@@ -83,7 +90,7 @@ export function Toolbar({
               type="button"
               title="Restart simulation (reset all workers, queues, and Display UIs)"
               onClick={onRestart}
-              className="px-3 py-2 bg-white hover:bg-slate-100 rounded shadow cursor-pointer flex flex-row items-center gap-1.5 text-sm font-semibold text-slate-700 whitespace-nowrap shrink-0"
+              className="px-3 py-2 bg-white hover:bg-slate-100 rounded shadow cursor-pointer flex flex-row items-center gap-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0"
             >
               <FaRedo size={12} />
               <span>Restart</span>
@@ -93,7 +100,7 @@ export function Toolbar({
               type="button"
               title={paused ? "Resume packets" : "Pause packets"}
               onClick={onTogglePause}
-              className={`px-3 py-2 rounded shadow cursor-pointer flex flex-row items-center gap-1.5 text-sm font-semibold whitespace-nowrap shrink-0 ${
+              className={`px-3 py-2 rounded shadow cursor-pointer flex flex-row items-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 ${
                 paused
                   ? "bg-amber-500 text-white hover:bg-amber-600"
                   : "bg-white text-slate-700 hover:bg-slate-100"
@@ -127,7 +134,7 @@ export function Toolbar({
           type="button"
           title="Toggle Request Traces"
           onClick={onToggleTraces}
-          className={`px-3 py-2 rounded shadow cursor-pointer flex flex-row items-center gap-1.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+          className={`px-3 py-2 rounded shadow cursor-pointer flex flex-row items-center gap-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
             showTraces
               ? "bg-amber-600 text-white"
               : "bg-white text-slate-700 hover:bg-slate-100"
@@ -158,12 +165,23 @@ export function Toolbar({
           <GiCardDiscard size={16} />
         </button>
 
+        {/* Open Scripting API Docs modal (always available) */}
+        <button
+          type="button"
+          title="Learn about component scripting APIs"
+          onClick={onOpenApiDocs}
+          className="px-3 py-2 bg-white hover:bg-slate-100 rounded shadow cursor-pointer flex flex-row items-center gap-1.5 text-sm font-semibold text-slate-700 whitespace-nowrap shrink-0"
+        >
+          <MdMenuBook size={16} className="text-blue-600" />
+          <span>API Docs</span>
+        </button>
+
         {/* Toggle Log Viewer */}
         <button
           type="button"
           title="Toggle Log Viewer"
           onClick={onToggleLogs}
-          className={`px-3 py-2 rounded shadow cursor-pointer flex flex-row items-center gap-1.5 text-sm font-semibold transition-colors ${
+          className={`px-3 py-2 rounded shadow cursor-pointer flex flex-row items-center gap-1.5 text-xs font-semibold transition-colors ${
             showLogs
               ? "bg-slate-800 text-white"
               : "bg-white text-slate-700 hover:bg-slate-100"
@@ -179,7 +197,7 @@ export function Toolbar({
             type="button"
             disabled={!isDesign}
             onClick={() => setShowExamples((prev) => !prev)}
-            className="px-3 py-2 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed rounded shadow cursor-pointer flex flex-row items-center gap-1.5 text-sm font-semibold text-slate-700"
+            className="px-3 py-2 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed rounded shadow cursor-pointer flex flex-row items-center gap-1.5 text-xs font-semibold text-slate-700"
           >
             <MdAutoAwesomeMotion size={16} />
             <span>Examples</span>

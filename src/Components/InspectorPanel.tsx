@@ -1,12 +1,8 @@
 /**
  * @file InspectorPanel.tsx
  * @description Right-docked inspector panel shown when a node is selected,
- * with a draggable left-edge resize handle so you can widen or narrow the editor.
- *
- * Provides:
- * - Editable component label, component technical ID badge, and Close button.
- * - "Config" tab (schema-driven parameter form) and "Code" / "HTML" tab (Monaco editor).
- * - "Save template" action to persist the node into localStorage "My Templates".
+ * with a draggable left-edge resize handle, inline System Icon & Color picker
+ * drawer, and draft-buffered label renaming (commits on Enter/Blur).
  */
 
 import { Panel, type Node } from "@xyflow/react";
@@ -15,6 +11,11 @@ import { FaRegBookmark } from "react-icons/fa";
 import { IoCloseOutline } from "react-icons/io5";
 import { useDesignContext } from "../Contexts/DesignContext";
 import { getTemplate } from "../Library";
+import {
+  ACCENT_COLORS,
+  renderSystemIcon,
+  SYSTEM_ICONS,
+} from "../Library/icons";
 import type { ComponentData } from "../Types/design";
 import CodeEditor from "./CodeEditor";
 import { ConfigForm } from "./ConfigForm";
@@ -42,7 +43,7 @@ function loadInspectorWidth(): number {
 
 /**
  * Right-docked, horizontally resizable inspector panel for editing a selected
- * node's label, config parameters, and JavaScript / HTML code.
+ * node's icon, color, label, config parameters, and JavaScript / HTML code.
  */
 export function InspectorPanel({
   node,
@@ -54,10 +55,25 @@ export function InspectorPanel({
     node.data.configSchema.length > 0 ? "config" : "code",
   );
   const [width, setWidth] = useState<number>(loadInspectorWidth);
+  const [showIconPicker, setShowIconPicker] = useState(false);
+  const [draftLabel, setDraftLabel] = useState(node.data.label);
 
   const isSimulating = mode === "Simulate";
   const template = getTemplate(node.data.templateId);
-  const Icon = template.icon;
+  const accentColor = node.data.color ?? template.color;
+
+  const commitLabel = () => {
+    const trimmed = draftLabel.trim();
+    if (trimmed && trimmed !== node.data.label) {
+      dispatch({
+        type: "node/update",
+        id: node.id,
+        patch: { label: trimmed },
+      });
+    } else {
+      setDraftLabel(node.data.label);
+    }
+  };
 
   // Drag the left border to resize the docked panel width smoothly and remember it.
   const handleResizeMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -101,21 +117,36 @@ export function InspectorPanel({
         className="absolute left-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-blue-500/40 transition-colors z-50"
       />
 
-      {/* Header: template icon, editable label, technical ID, Save template, Close */}
-      <div className="px-3 py-2.5 border-b border-slate-200 bg-slate-50 flex flex-row items-center justify-between gap-2">
+      {/* Header: clickable system icon, editable label, technical ID, Save template, Close */}
+      <div className="px-3 py-2.5 border-b border-slate-200 bg-slate-50 flex flex-row items-center justify-between gap-2 shrink-0">
         <div className="flex flex-row items-center gap-2 min-w-0 flex-1">
-          <Icon size={20} style={{ color: template.color }} className="shrink-0" />
+          <button
+            type="button"
+            disabled={isSimulating}
+            title="Choose system icon & color"
+            onClick={() => setShowIconPicker((prev) => !prev)}
+            className={`px-1.5 py-1 rounded flex flex-row items-center gap-1 cursor-pointer shrink-0 border transition-colors disabled:cursor-not-allowed ${
+              showIconPicker
+                ? "bg-blue-50 border-blue-400"
+                : "bg-white border-slate-200 hover:border-blue-400"
+            }`}
+          >
+            {renderSystemIcon(node.data.iconKey, template.icon, {
+              size: 18,
+              style: { color: accentColor },
+            })}
+            <span className="text-[10px] font-semibold text-slate-500">Icon</span>
+          </button>
+
           <input
             type="text"
             disabled={isSimulating}
-            value={node.data.label}
-            onChange={(e) =>
-              dispatch({
-                type: "node/update",
-                id: node.id,
-                patch: { label: e.target.value },
-              })
-            }
+            value={draftLabel}
+            onChange={(e) => setDraftLabel(e.target.value)}
+            onBlur={commitLabel}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") commitLabel();
+            }}
             className="font-bold text-sm text-slate-800 bg-transparent border-b border-transparent focus:border-blue-500 outline-none truncate w-full disabled:cursor-not-allowed"
           />
           <span className="text-[10px] font-mono bg-purple-50 text-purple-700 px-1.5 py-0.5 rounded shrink-0">
@@ -143,6 +174,80 @@ export function InspectorPanel({
           </button>
         </div>
       </div>
+
+      {/* Inline System Icon & Accent Color Drawer (never clipped by Monaco or panel bounds) */}
+      {showIconPicker && !isSimulating && (
+        <div className="px-3 py-3 border-b border-slate-200 bg-slate-50/80 shrink-0">
+          <div className="flex flex-row items-center justify-between mb-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+              System Icon Library
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowIconPicker(false)}
+              className="text-[11px] font-semibold text-blue-600 hover:text-blue-800 cursor-pointer"
+            >
+              Done
+            </button>
+          </div>
+          <div className="grid grid-cols-6 gap-1.5 mb-3">
+            {SYSTEM_ICONS.map((item) => {
+              const ItemIcon = item.icon;
+              const active = (node.data.iconKey ?? template.id) === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  title={item.label}
+                  onClick={() =>
+                    dispatch({
+                      type: "node/update",
+                      id: node.id,
+                      patch: { iconKey: item.key },
+                    })
+                  }
+                  className={`p-1.5 rounded flex flex-col items-center justify-center gap-0.5 cursor-pointer border transition-colors ${
+                    active
+                      ? "bg-blue-50 border-blue-500"
+                      : "bg-white border-slate-200 hover:bg-slate-100"
+                  }`}
+                >
+                  <ItemIcon size={16} style={{ color: accentColor }} />
+                  <span className="text-[9px] text-slate-600 truncate w-full text-center">
+                    {item.label.split(" ")[0]}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+            Accent Color
+          </div>
+          <div className="flex flex-row flex-wrap gap-2">
+            {ACCENT_COLORS.map((c) => (
+              <button
+                key={c}
+                type="button"
+                title={c}
+                onClick={() =>
+                  dispatch({
+                    type: "node/update",
+                    id: node.id,
+                    patch: { color: c },
+                  })
+                }
+                className={`w-5 h-5 rounded-full cursor-pointer border-2 ${
+                  accentColor === c
+                    ? "border-slate-900 scale-110"
+                    : "border-white shadow-xs"
+                }`}
+                style={{ backgroundColor: c }}
+              />
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Tabs: Config / Code */}
       <div className="flex flex-row border-b border-slate-200 px-3 bg-slate-50 shrink-0">

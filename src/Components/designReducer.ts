@@ -16,7 +16,7 @@ import {
   type NodeChange,
 } from "@xyflow/react";
 import type { ComponentData, EdgeData } from "../Types/design";
-import { toTechnicalName } from "./utils/nodeFactory";
+import { createGroupNode, toTechnicalName } from "./utils/nodeFactory";
 
 /**
  * State managed by `designReducer` in Flow.tsx.
@@ -33,6 +33,19 @@ export type DesignAction =
   | { type: "nodes/change"; changes: NodeChange<Node<ComponentData>>[] }
   | { type: "edges/change"; changes: EdgeChange<Edge<EdgeData>>[] }
   | { type: "node/add"; node: Node<ComponentData> }
+  | { type: "group/add"; node: Node<ComponentData> }
+  | {
+      type: "group/createFromRect";
+      rect: { x: number; y: number; width: number; height: number };
+      label?: string;
+    }
+  | { type: "group/wrap"; nodeIds: string[]; label?: string }
+  | {
+      type: "group/reparent";
+      nodeId: string;
+      newParentId: string | undefined;
+      newPosition: { x: number; y: number };
+    }
   | { type: "node/update"; id: string; patch: Partial<ComponentData> }
   | { type: "node/delete"; id: string }
   | { type: "edge/add"; edge: Edge<EdgeData> }
@@ -69,14 +82,144 @@ export function designReducer(
       };
     }
 
+    case "group/add": {
+      // Group nodes must appear before child nodes in React Flow's nodes array.
+      return {
+        ...state,
+        nodes: [action.node, ...state.nodes],
+      };
+    }
+
+    case "group/createFromRect": {
+      const { rect } = action;
+      const groupW = Math.max(180, rect.width);
+      const groupH = Math.max(120, rect.height);
+      const groupNode = createGroupNode(
+        { x: rect.x, y: rect.y },
+        state.nodes,
+        { label: action.label ?? "Group", width: groupW, height: groupH },
+      );
+
+      const byId = new Map(state.nodes.map((n) => [n.id, n]));
+      const getAbs = (n: Node<ComponentData>) => {
+        if (!n.parentId) return n.position;
+        const p = byId.get(n.parentId);
+        return p
+          ? { x: p.position.x + n.position.x, y: p.position.y + n.position.y }
+          : n.position;
+      };
+
+      // Attach every non-group, non-text component whose center falls inside the drawn box.
+      const updatedNodes = state.nodes.map((n) => {
+        if (n.type === "groupNode" || n.type === "textNode") return n;
+        const abs = getAbs(n);
+        const w = Number(n.measured?.width ?? n.style?.width ?? 160);
+        const h = Number(n.measured?.height ?? n.style?.height ?? 72);
+        const cx = abs.x + w / 2;
+        const cy = abs.y + h / 2;
+        const inside =
+          cx >= rect.x &&
+          cx <= rect.x + groupW &&
+          cy >= rect.y &&
+          cy <= rect.y + groupH;
+        if (!inside) return n;
+        return {
+          ...n,
+          parentId: groupNode.id,
+          position: { x: abs.x - rect.x, y: abs.y - rect.y },
+        };
+      });
+
+      return {
+        ...state,
+        nodes: [groupNode, ...updatedNodes],
+      };
+    }
+
+    case "group/wrap": {
+      const members = state.nodes.filter(
+        (n) => action.nodeIds.includes(n.id) && n.type !== "groupNode",
+      );
+      if (members.length === 0) return state;
+
+      // Compute absolute bounding box of all selected nodes.
+      const byId = new Map(state.nodes.map((n) => [n.id, n]));
+      const getAbs = (n: Node<ComponentData>) => {
+        if (!n.parentId) return n.position;
+        const p = byId.get(n.parentId);
+        return p
+          ? { x: p.position.x + n.position.x, y: p.position.y + n.position.y }
+          : n.position;
+      };
+
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const m of members) {
+        const abs = getAbs(m);
+        const w = Number(m.measured?.width ?? m.style?.width ?? 160);
+        const h = Number(m.measured?.height ?? m.style?.height ?? 72);
+        minX = Math.min(minX, abs.x);
+        minY = Math.min(minY, abs.y);
+        maxX = Math.max(maxX, abs.x + w);
+        maxY = Math.max(maxY, abs.y + h);
+      }
+
+      const padX = 36;
+      const padTop = 44;
+      const padBottom = 36;
+      const groupPos = { x: minX - padX, y: minY - padTop };
+      const groupNode = createGroupNode(groupPos, state.nodes, {
+        label: action.label ?? "Group",
+        width: Math.max(220, maxX - minX + padX * 2),
+        height: Math.max(150, maxY - minY + padTop + padBottom),
+      });
+
+      const memberSet = new Set(members.map((m) => m.id));
+      const updatedNodes = state.nodes.map((n) => {
+        if (!memberSet.has(n.id)) return n;
+        const abs = getAbs(n);
+        return {
+          ...n,
+          parentId: groupNode.id,
+          position: { x: abs.x - groupPos.x, y: abs.y - groupPos.y },
+        };
+      });
+
+      return {
+        ...state,
+        nodes: [groupNode, ...updatedNodes],
+      };
+    }
+
+    case "group/reparent": {
+      const updated = state.nodes.map((n) =>
+        n.id === action.nodeId
+          ? {
+              ...n,
+              parentId: action.newParentId,
+              position: action.newPosition,
+            }
+          : n,
+      );
+      // Ensure group nodes always precede non-group nodes in the array.
+      const groups = updated.filter((n) => n.type === "groupNode");
+      const others = updated.filter((n) => n.type !== "groupNode");
+      return { ...state, nodes: [...groups, ...others] };
+    }
+
     case "node/update": {
       const targetNode = state.nodes.find((n) => n.id === action.id);
       if (!targetNode) return state;
 
-      // When the label changes to a non-empty value, live-sync the node's technical ID
-      // and rewire all connected edges so technical names always match user labels.
+      // Only live-sync technical IDs for real simulation components (componentNode).
+      // Visual-only Group Boxes and Text Notes keep their stable ID so renaming
+      // a Group Box never breaks `parentId` references on its child components.
       let nextId = action.id;
       if (
+        targetNode.type !== "groupNode" &&
+        targetNode.type !== "textNode" &&
         typeof action.patch.label === "string" &&
         action.patch.label.trim().length > 0 &&
         action.patch.label !== targetNode.data.label
@@ -88,15 +231,19 @@ export function designReducer(
         );
       }
 
-      const nodes = state.nodes.map((node) =>
-        node.id === action.id
-          ? {
-              ...node,
-              id: nextId,
-              data: { ...node.data, ...action.patch, id: nextId },
-            }
-          : node,
-      );
+      const nodes = state.nodes.map((node) => {
+        if (node.id === action.id) {
+          return {
+            ...node,
+            id: nextId,
+            data: { ...node.data, ...action.patch, id: nextId },
+          };
+        }
+        if (nextId !== action.id && node.parentId === action.id) {
+          return { ...node, parentId: nextId };
+        }
+        return node;
+      });
 
       if (nextId === action.id) {
         return { ...state, nodes };
@@ -123,6 +270,26 @@ export function designReducer(
     }
 
     case "node/delete": {
+      const target = state.nodes.find((n) => n.id === action.id);
+      if (target?.type === "groupNode") {
+        // Deleting a Group Box ungroups its children and preserves them at their world positions.
+        const nodes = state.nodes
+          .filter((n) => n.id !== action.id)
+          .map((n) =>
+            n.parentId === action.id
+              ? {
+                  ...n,
+                  parentId: undefined,
+                  position: {
+                    x: target.position.x + n.position.x,
+                    y: target.position.y + n.position.y,
+                  },
+                }
+              : n,
+          );
+        return { ...state, nodes };
+      }
+
       return {
         nodes: state.nodes.filter((node) => node.id !== action.id),
         // Remove any edge whose source or target was the deleted node.

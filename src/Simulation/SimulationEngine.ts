@@ -160,9 +160,15 @@ export class SimulationEngine {
       });
     }
 
-    // Store blueprints and spawn runners (skip Display nodes — they run in an iframe, not a worker).
+    // Store blueprints and spawn runners (skip Display nodes and visual-only Group/Text nodes).
     for (const node of doc.nodes) {
-      if (node.data.templateId === "display") continue;
+      if (
+        node.data.templateId === "display" ||
+        node.type === "groupNode" ||
+        node.type === "textNode"
+      ) {
+        continue;
+      }
 
       const blueprint: NodeBlueprint = {
         id: node.id,

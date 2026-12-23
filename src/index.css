@@ -17,3 +17,8 @@ body {
 :root {
   --toastify-font-family: inherit;
 }
+
+/* Keep Group Boxes strictly beneath every edge and component, even when selected */
+.react-flow__node-groupNode {
+  z-index: -10 !important;
+}

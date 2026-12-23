@@ -16,6 +16,8 @@ import {
   MdDeleteOutline,
   MdExpandLess,
   MdExpandMore,
+  MdOutlineSelectAll,
+  MdTextFields,
 } from "react-icons/md";
 import { builtInTemplates } from "../Library";
 import type { Template } from "../Library/types";
@@ -23,22 +25,29 @@ import type { CanvasMode } from "../Types/design";
 
 type LibraryPanelProps = {
   mode: CanvasMode;
+  drawGroupMode: boolean;
   userTemplates: Template[];
   onAddTemplate: (template: Template) => void;
   onDeleteUserTemplate: (id: string) => void;
+  onToggleDrawGroup: () => void;
+  onAddText: () => void;
 };
 
 /**
- * Floating top-left palette of built-in and user-saved component templates.
+ * Floating top-left palette of built-in, annotation, and user-saved templates.
  */
 export function LibraryPanel({
   mode,
+  drawGroupMode,
   userTemplates,
   onAddTemplate,
   onDeleteUserTemplate,
+  onToggleDrawGroup,
+  onAddText,
 }: LibraryPanelProps) {
   const disabled = mode === "Simulate";
   const [panelOpen, setPanelOpen] = useState(true);
+  const [annotateOpen, setAnnotateOpen] = useState(true);
   const [builtInOpen, setBuiltInOpen] = useState(true);
   const [myTemplatesOpen, setMyTemplatesOpen] = useState(true);
 
@@ -89,6 +98,77 @@ export function LibraryPanel({
           <MdChevronLeft size={18} />
         </button>
       </div>
+
+      {/* Collapsible Annotate section (Draw Group Box + Text Annotation) */}
+      <button
+        type="button"
+        onClick={() => setAnnotateOpen((prev) => !prev)}
+        className="w-full flex flex-row items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-500 hover:text-slate-800 mb-2 cursor-pointer"
+      >
+        <span>Annotate (2)</span>
+        {annotateOpen ? <MdExpandLess size={18} /> : <MdExpandMore size={18} />}
+      </button>
+
+      {annotateOpen && (
+        <div className="flex flex-col gap-1.5 mb-4">
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={onToggleDrawGroup}
+            className={`w-full text-left flex flex-row items-start gap-2.5 p-2 rounded-md border transition-colors ${
+              disabled
+                ? "opacity-50 cursor-not-allowed border-slate-100"
+                : drawGroupMode
+                  ? "bg-blue-50 border-blue-500 cursor-pointer"
+                  : "border-slate-100 hover:bg-slate-100 cursor-pointer"
+            }`}
+          >
+            <MdOutlineSelectAll
+              size={20}
+              className="shrink-0 mt-0.5 text-blue-600"
+            />
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-slate-800">
+                {drawGroupMode ? "Drawing Group Box..." : "Group Box"}
+              </div>
+              <div className="text-[11px] text-slate-500 leading-tight">
+                {drawGroupMode
+                  ? "Drag a box on canvas (Esc to cancel)"
+                  : "Draw a box around components to group them"}
+              </div>
+            </div>
+          </button>
+
+          <div
+            draggable={!disabled}
+            onDragStart={(e) => {
+              if (disabled) {
+                e.preventDefault();
+                return;
+              }
+              e.dataTransfer.setData("application/x-annotate-type", "text");
+              e.dataTransfer.effectAllowed = "move";
+            }}
+            onClick={() => !disabled && onAddText()}
+            className={`flex flex-row items-start gap-2.5 p-2 rounded-md border border-slate-100 transition-colors ${
+              disabled
+                ? "opacity-50 cursor-not-allowed"
+                : "hover:bg-slate-100 cursor-pointer"
+            }`}
+          >
+            <MdTextFields
+              size={20}
+              className="shrink-0 mt-0.5 text-slate-700"
+            />
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-slate-800">Text</div>
+              <div className="text-[11px] text-slate-500 leading-tight">
+                Add a freeform text note anywhere on canvas
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Collapsible Built-in Components section */}
       <button

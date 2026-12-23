@@ -44,7 +44,7 @@ function CodeEditor({
       <MonacoEditor
         height="100%"
         language={language}
-        value={code}
+        defaultValue={code}
         onChange={(val) => onChange(val ?? "")}
         theme="sketchTheme"
         beforeMount={handleBeforeMount}

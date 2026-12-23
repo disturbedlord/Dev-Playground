@@ -39,14 +39,14 @@ export function LogViewer({ logs, onClose, onClearLogs }: LogViewerProps) {
     >
       <div className="bg-white w-full h-full rounded shadow-2xl p-3 mb-2 flex flex-col">
         <div className="flex flex-row justify-between items-center pb-2">
-          <p className="font-bold text-lg text-slate-800">Log Viewer</p>
+          <p className="font-bold text-sm text-slate-800">Log Viewer</p>
           <div className="flex flex-row justify-center items-center gap-4">
             <button
               type="button"
-              className="text-sm text-slate-600 hover:text-slate-900 cursor-pointer"
+              className="  text-slate-600  hover:text-black cursor-pointer"
               onClick={onClearLogs}
             >
-              Clear Logs
+              <div className="rounded text-xs">Clear Logs</div>
             </button>
             <button
               type="button"
@@ -61,17 +61,17 @@ export function LogViewer({ logs, onClose, onClearLogs }: LogViewerProps) {
         <div className="flex-1 overflow-y-auto border border-slate-200 rounded-lg">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="text-xs text-black font-semibold border-b border-slate-200">
-                <th className="sm:w-1/12 w-28 sticky border-r border-slate-200 top-0 z-10 bg-slate-50 p-2">
+              <tr className="text-xs text-black border-b border-slate-200">
+                <th className="sm:w-1/12 w-28 font-semibold sticky border-r border-slate-200 top-0 z-10 bg-slate-50 p-2">
                   TYPE
                 </th>
-                <th className="sm:w-1/12 w-28 sticky border-r border-slate-200 top-0 z-10 bg-slate-50 p-2">
+                <th className="sm:w-1/12 w-28 font-semibold sticky border-r border-slate-200 top-0 z-10 bg-slate-50 p-2">
                   TIMESTAMP
                 </th>
-                <th className="sm:w-2/12 w-32 sticky border-r border-slate-200 top-0 z-10 bg-slate-50 p-2">
+                <th className="sm:w-2/12 w-32 font-semibold sticky border-r border-slate-200 top-0 z-10 bg-slate-50 p-2">
                   FROM
                 </th>
-                <th className="sm:w-8/12 sticky border-r-0! border-slate-200 top-0 z-10 bg-slate-50 p-2">
+                <th className="sm:w-8/12 sticky font-semibold border-r-0! border-slate-200 top-0 z-10 bg-slate-50 p-2">
                   MESSAGE
                 </th>
               </tr>
@@ -108,7 +108,8 @@ export function LogViewer({ logs, onClose, onClearLogs }: LogViewerProps) {
                 <tr>
                   <td colSpan={4} className="py-12">
                     <div className="w-full flex justify-center items-center text-xs text-gray-500">
-                      No logs yet. Call Log(...) inside a component and press Run.
+                      No logs yet. Call Log(...) inside a component to view logs
+                      here.
                     </div>
                   </td>
                 </tr>

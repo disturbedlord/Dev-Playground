@@ -19,8 +19,6 @@ export type DesignContextValue = {
   mode: CanvasMode;
   /** Open or toggle the right-hand InspectorPanel for a given node ID. */
   openInspector: (nodeId: string) => void;
-  /** Open a Display node's sandboxed iframe in a larger floating pop-out window. */
-  popoutDisplay: (nodeId: string) => void;
   /** Select a request trace (by clicking a moving packet pill or a row in TraceDrawer). */
   selectTrace: (traceId: string) => void;
   /** Set of edge keys ("source->target") belonging to the currently inspected trace. */

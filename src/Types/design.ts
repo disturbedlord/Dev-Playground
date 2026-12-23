@@ -39,8 +39,12 @@ export type ComponentData = {
   label: string;
   /** JavaScript body executed inside this component's Web Worker during simulation. */
   code: string;
-  /** ID of the template this component was created from (determines icon & accent color). */
+  /** ID of the template this component was created from (determines default icon & accent color). */
   templateId: string;
+  /** Optional user-chosen icon key from `SYSTEM_ICONS` overriding the template default. */
+  iconKey?: string;
+  /** Optional user-chosen accent hex color overriding the template default. */
+  color?: string;
   /** Current parameter values passed to the component's script as `config`. */
   config: Record<string, number | string | boolean>;
   /** Schema describing which parameters appear in the Config tab for this node. */
