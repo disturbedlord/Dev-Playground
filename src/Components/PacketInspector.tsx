@@ -8,7 +8,8 @@
  */
 
 import { Panel } from "@xyflow/react";
-import { IoCloseOutline } from "react-icons/io5";
+import { useState } from "react";
+import { IoChevronDown, IoChevronForward, IoCloseOutline } from "react-icons/io5";
 import { MdCancel } from "react-icons/md";
 import type { TraceRecord } from "../Types/protocol";
 
@@ -21,18 +22,26 @@ type PacketInspectorProps = {
 const STATUS_BADGE: Record<TraceRecord["status"], string> = {
   "in-flight": "bg-blue-100 text-blue-800",
   completed: "bg-emerald-100 text-emerald-800",
-  dropped: "bg-amber-100 text-amber-800",
+  dropped: "bg-amber-500/20 text-amber-800",
   failed: "bg-red-100 text-red-800",
 };
 
 /**
- * Right-side floating Packet Inspector card.
+ * Right-side floating Packet Inspector card showing hop timeline plus
+ * collapsible Request and Response payloads.
  */
 export function PacketInspector({
   trace,
   onDrop,
   onClose,
 }: PacketInspectorProps) {
+  const [showRequest, setShowRequest] = useState(true);
+  const [showResponse, setShowResponse] = useState(true);
+
+  const firstRequestHop = trace.hops.find((h) => !h.isReply);
+  const lastReplyHop = [...trace.hops].reverse().find((h) => h.isReply);
+  const requestPayload = firstRequestHop ? firstRequestHop.payload : trace.latestPayload;
+
   return (
     <Panel
       position="bottom-right"
@@ -61,7 +70,7 @@ export function PacketInspector({
       </div>
 
       {/* Body */}
-      <div className="p-3 overflow-y-auto flex flex-col gap-3 text-xs">
+      <div className="nowheel p-3 overflow-y-auto flex flex-col gap-3 text-xs">
         <div className="flex flex-row justify-between text-slate-600">
           <span>
             Origin: <strong className="font-mono text-slate-800">{trace.origin}</strong>
@@ -104,15 +113,41 @@ export function PacketInspector({
           </div>
         </div>
 
-        {/* Latest JSON Payload */}
-        <div>
-          <div className="text-[10px] font-bold uppercase text-slate-500 mb-1">
-            Latest Payload
-          </div>
-          <pre className="bg-slate-900 text-slate-100 p-2 rounded text-[11px] font-mono overflow-x-auto max-h-36">
-            {JSON.stringify(trace.latestPayload, null, 2)}
-          </pre>
+        {/* Collapsible Request Payload */}
+        <div className="border border-slate-200 rounded overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowRequest((v) => !v)}
+            className="w-full px-2 py-1.5 bg-blue-50/70 hover:bg-blue-50 text-[10px] font-bold uppercase text-blue-700 flex flex-row items-center justify-between cursor-pointer"
+          >
+            <span>Request Payload</span>
+            {showRequest ? <IoChevronDown size={13} /> : <IoChevronForward size={13} />}
+          </button>
+          {showRequest && (
+            <pre className="bg-slate-900 text-slate-100 p-2 text-[11px] font-mono overflow-x-auto max-h-36 m-0">
+              {JSON.stringify(requestPayload, null, 2)}
+            </pre>
+          )}
         </div>
+
+        {/* Collapsible Response Payload (shown once a reply arrives) */}
+        {lastReplyHop && (
+          <div className="border border-slate-200 rounded overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowResponse((v) => !v)}
+              className="w-full px-2 py-1.5 bg-emerald-50/70 hover:bg-emerald-50 text-[10px] font-bold uppercase text-emerald-700 flex flex-row items-center justify-between cursor-pointer"
+            >
+              <span>Response Payload</span>
+              {showResponse ? <IoChevronDown size={13} /> : <IoChevronForward size={13} />}
+            </button>
+            {showResponse && (
+              <pre className="bg-slate-900 text-slate-100 p-2 text-[11px] font-mono overflow-x-auto max-h-36 m-0">
+                {JSON.stringify(lastReplyHop.payload, null, 2)}
+              </pre>
+            )}
+          </div>
+        )}
       </div>
     </Panel>
   );

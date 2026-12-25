@@ -7,6 +7,7 @@
  */
 
 import type { ParamDef } from "../Types/design";
+import { uid } from "../utils/uid";
 import { getSystemIcon } from "./icons";
 import type { Template } from "./types";
 
@@ -62,7 +63,7 @@ export function saveUserTemplate(input: {
 }): Template {
   const existing = readRawUserTemplates();
   const stored: StoredUserTemplate = {
-    id: `user-${crypto.randomUUID()}`,
+    id: `user-${uid()}`,
     name: input.name.trim(),
     description: input.description?.trim() || "Custom saved template",
     code: input.code,

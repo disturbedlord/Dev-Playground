@@ -63,8 +63,12 @@ export type EdgeData = {
   to: string;
   /** Optional routing label (e.g. "/users", "/orders", "shard-0") exposed via `TargetInfo()`. */
   label?: string;
+  /** Optional real-world network preset ID ("lan" | "wifi" | "5g" | "4g" | "3g" | "satellite"). */
+  networkProfile?: string;
   /** Extra network latency (ms) injected on this edge in addition to base HOP_MS. */
   extraLatencyMs?: number;
+  /** Random ±ms latency jitter applied per packet on this edge. */
+  jitterMs?: number;
   /** Packet drop probability (0–100%) injected on this edge. */
   dropRate?: number;
 };

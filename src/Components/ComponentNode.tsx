@@ -12,6 +12,7 @@ import { Handle, NodeResizer, Position } from "@xyflow/react";
 import { memo, useEffect, useState } from "react";
 import { FaRegCircleStop, FaSkull, FaHeartPulse } from "react-icons/fa6";
 import {
+  MdContentCopy,
   MdDeleteOutline,
   MdDragIndicator,
 } from "react-icons/md";
@@ -29,6 +30,7 @@ import { ImFileText } from "react-icons/im";
 type ComponentNodeProps = {
   data: ComponentData;
   selected: boolean;
+  dragging?: boolean;
 };
 
 const INITIAL_STATS: NodeStatsEvent = {
@@ -40,7 +42,7 @@ const INITIAL_STATS: NodeStatsEvent = {
 /**
  * Custom React Flow node component for a single simulated service/resource.
  */
-const ComponentNode = ({ data, selected }: ComponentNodeProps) => {
+const ComponentNode = ({ data, selected, dragging }: ComponentNodeProps) => {
   const {
     dispatch,
     mode,
@@ -50,6 +52,7 @@ const ComponentNode = ({ data, selected }: ComponentNodeProps) => {
   } = useDesignContext();
   const [isEditingLabel, setIsEditingLabel] = useState(false);
   const [draftLabel, setDraftLabel] = useState(data.label);
+  const [isActivelyResizing, setIsActivelyResizing] = useState(false);
   const [showDataView, setShowDataView] = useState(false);
   const [dataOffset, setDataOffset] = useState({ x: 0, y: 0 });
   const [stats, setStats] = useState<NodeStatsEvent>(INITIAL_STATS);
@@ -152,6 +155,16 @@ const ComponentNode = ({ data, selected }: ComponentNodeProps) => {
           {!isSimulating && (
             <button
               type="button"
+              title="Clone component"
+              onClick={() => dispatch({ type: "node/clone", id: data.id })}
+              className="cursor-pointer text-slate-700 hover:text-blue-600"
+            >
+              <MdContentCopy size={13} />
+            </button>
+          )}
+          {!isSimulating && (
+            <button
+              type="button"
               title="Delete component"
               onClick={() => dispatch({ type: "node/delete", id: data.id })}
               className="cursor-pointer text-slate-700 hover:text-red-500"
@@ -223,6 +236,8 @@ const ComponentNode = ({ data, selected }: ComponentNodeProps) => {
           minWidth={isDisplay ? 220 : 120}
           minHeight={isDisplay ? 160 : 64}
           isVisible={selected && selectedNodeCount <= 1}
+          onResizeStart={() => setIsActivelyResizing(true)}
+          onResizeEnd={() => setIsActivelyResizing(false)}
           handleStyle={{ width: 12, height: 12, borderRadius: 3 }}
           lineStyle={{ borderWidth: 2 }}
         />
@@ -287,9 +302,15 @@ const ComponentNode = ({ data, selected }: ComponentNodeProps) => {
           </div>
         </div>
 
-        {/* Sandboxed HTML+CSS+JS iframe for Display nodes (resizable directly on canvas) */}
+        {/* Sandboxed HTML+CSS+JS iframe for Display nodes.
+            Disable pointer-events while actively dragging or resizing so the iframe
+            cannot steal mousemove/mouseup events. */}
         {isDisplay && (
-          <div className="nodrag nopan flex-1 min-h-0 w-full">
+          <div
+            className={`nodrag nopan nowheel flex-1 min-h-0 w-full ${
+              isActivelyResizing || dragging ? "pointer-events-none" : ""
+            }`}
+          >
             <DisplayFrame
               nodeId={data.id}
               label={data.label}
@@ -299,20 +320,38 @@ const ComponentNode = ({ data, selected }: ComponentNodeProps) => {
           </div>
         )}
 
-        {/* Incoming (left) and outgoing (right) connection handles */}
+        {/* 4-sided bidirectional handles (ConnectionMode.Loose allows any handle to be source or target) */}
         <Handle
+          id="left"
           position={Position.Left}
-          type="target"
-          style={{ background: "none", border: "none", height: 12 }}
+          type="source"
+          style={{ background: "none", border: "none", width: 12, height: 12 }}
         >
-          <div className="w-[12px] absolute -left-1 aspect-square border border-gray-400 rounded-full bg-white" />
+          <div className="w-[12px] h-[12px] border border-gray-400 hover:border-blue-500 hover:bg-blue-50 rounded-full bg-white transition-colors" />
         </Handle>
         <Handle
+          id="right"
           position={Position.Right}
           type="source"
-          style={{ background: "none", border: "none", height: 12 }}
+          style={{ background: "none", border: "none", width: 12, height: 12 }}
         >
-          <div className="w-[12px] absolute -right-1 aspect-square border border-gray-400 rounded-full bg-white" />
+          <div className="w-[12px] h-[12px] border border-gray-400 hover:border-blue-500 hover:bg-blue-50 rounded-full bg-white transition-colors" />
+        </Handle>
+        <Handle
+          id="top"
+          position={Position.Top}
+          type="source"
+          style={{ background: "none", border: "none", width: 12, height: 12 }}
+        >
+          <div className="w-[12px] h-[12px] border border-gray-400 hover:border-blue-500 hover:bg-blue-50 rounded-full bg-white transition-colors" />
+        </Handle>
+        <Handle
+          id="bottom"
+          position={Position.Bottom}
+          type="source"
+          style={{ background: "none", border: "none", width: 12, height: 12 }}
+        >
+          <div className="w-[12px] h-[12px] border border-gray-400 hover:border-blue-500 hover:bg-blue-50 rounded-full bg-white transition-colors" />
         </Handle>
       </div>
 
@@ -325,7 +364,7 @@ const ComponentNode = ({ data, selected }: ComponentNodeProps) => {
             minWidth: 220,
             minHeight: 80,
           }}
-          className={`nodrag nopan absolute left-0 ${
+          className={`nodrag nopan nowheel absolute left-0 ${
             isSimulating ? "top-[calc(100%+28px)]" : "top-[calc(100%+6px)]"
           } w-64 max-h-64 overflow-y-auto bg-white rounded-md shadow-lg border border-slate-200 p-2 text-[11px] z-30`}
         >

@@ -21,6 +21,7 @@ import {
   type TargetInfo,
   type ToWorker,
 } from "../../Types/protocol";
+import { uid } from "../../utils/uid";
 
 // ============================================================================
 // Worker-local state
@@ -45,6 +46,9 @@ let targets: string[] = [];
 
 /** Rich metadata for each connected downstream component, returned by `TargetInfo()`. */
 let targetInfoList: TargetInfo[] = [];
+
+/** All connected peer IDs (either edge direction) allowed for Send/Emit/Forward. */
+let neighbors: string[] = [];
 
 /** Unread incoming non-reply messages waiting for `Receive()`. */
 const inbox: SimMessage[] = [];
@@ -95,6 +99,105 @@ function reportStats(): void {
   post({ kind: "stats", queue: inbox.length, handled });
 }
 
+/**
+ * Measure the exact line offset prepended by `new AsyncFunction(...)` in this
+ * browser engine so stack trace line numbers match Monaco Editor 1-for-1.
+ */
+const ASYNC_FN_LINE_OFFSET: number = (() => {
+  try {
+    // Probe via Function (same 2-line wrapper header as AsyncFunction in V8/SpiderMonkey/JSC).
+    const syncStack = String(new Function("return new Error().stack || '';")());
+    const m =
+      syncStack.match(/<anonymous>:(\d+):(\d+)/) ??
+      syncStack.match(/Function:(\d+):(\d+)/);
+    return m ? Math.max(0, Number(m[1]) - 1) : 2;
+  } catch {
+    return 2;
+  }
+})();
+
+/**
+ * Extract the user-script line & column from a V8/Firefox stack trace,
+ * subtracting `ASYNC_FN_LINE_OFFSET` to map back to Monaco Editor line numbers.
+ */
+function extractUserLocation(stack?: string): string {
+  if (!stack) return "";
+  const match =
+    stack.match(/<anonymous>:(\d+):(\d+)/) ??
+    stack.match(/Function:(\d+):(\d+)/);
+  if (!match) return "";
+  const line = Math.max(1, Number(match[1]) - ASYNC_FN_LINE_OFFSET);
+  const col = Number(match[2]);
+  return ` (line ${line}:${col})`;
+}
+
+/** Format an unknown thrown value into a concise, readable error string with line number. */
+function formatError(err: unknown): string {
+  if (err instanceof Error) {
+    const base =
+      err.name && err.message
+        ? `${err.name}: ${err.message}`
+        : err.message || err.name;
+    return `${base}${extractUserLocation(err.stack)}`;
+  }
+  return String(err);
+}
+
+// ============================================================================
+// Global worker error & console forwarding -> LogViewer
+// ============================================================================
+
+// Stream uncaught synchronous/timer errors (e.g. inside setTimeout/setInterval) to LogViewer.
+self.addEventListener("error", (event: ErrorEvent) => {
+  const loc =
+    event.lineno && !event.error
+      ? ` (line ${Math.max(1, event.lineno - 2)}${event.colno ? `:${event.colno}` : ""})`
+      : "";
+  const msg = event.error
+    ? formatError(event.error)
+    : `${event.message || "Uncaught worker error"}${loc}`;
+  post({ kind: "log", level: LogLevel.Error, data: msg });
+});
+
+// Stream unhandled Promise rejections (e.g. unawaited Send() or async helpers) to LogViewer.
+self.addEventListener("unhandledrejection", (event: PromiseRejectionEvent) => {
+  post({
+    kind: "log",
+    level: LogLevel.Error,
+    data: `Unhandled rejection: ${formatError(event.reason)}`,
+  });
+});
+
+// Forward console.error / console.warn from user code & imported npm packages to LogViewer.
+const origConsoleError = console.error.bind(console);
+const origConsoleWarn = console.warn.bind(console);
+const formatConsoleArgs = (args: unknown[], callerLoc: string): unknown => {
+  const formatted = args.map((a) => (a instanceof Error ? formatError(a) : a));
+  if (formatted.length === 1 && typeof formatted[0] === "string") {
+    return `${formatted[0]}${callerLoc}`;
+  }
+  return callerLoc ? [...formatted, callerLoc.trim()] : formatted;
+};
+
+console.error = (...args: unknown[]) => {
+  origConsoleError(...args);
+  const callerLoc = extractUserLocation(new Error().stack);
+  post({
+    kind: "log",
+    level: LogLevel.Error,
+    data: formatConsoleArgs(args, callerLoc),
+  });
+};
+console.warn = (...args: unknown[]) => {
+  origConsoleWarn(...args);
+  const callerLoc = extractUserLocation(new Error().stack);
+  post({
+    kind: "log",
+    level: LogLevel.Warning,
+    data: formatConsoleArgs(args, callerLoc),
+  });
+};
+
 // ============================================================================
 // Main-thread message handler
 // ============================================================================
@@ -107,6 +210,7 @@ self.onmessage = (event: MessageEvent<ToWorker>) => {
       component = data.component;
       targets = data.targets;
       targetInfoList = data.targetInfo ?? [];
+      neighbors = data.neighbors ?? data.targets;
       break;
     }
     case "start": {
@@ -118,9 +222,10 @@ self.onmessage = (event: MessageEvent<ToWorker>) => {
       break;
     }
     case "targets": {
-      // Keep Targets() / TargetInfo() in sync when neighbors are killed or revived.
+      // Keep Targets() / TargetInfo() and bidirectional neighbors in sync when peers die/revive.
       targets = data.targets;
       targetInfoList = data.targetInfo;
+      neighbors = data.neighbors ?? data.targets;
       break;
     }
     case "control": {
@@ -217,12 +322,38 @@ function handleDelivery(msg: SimMessage): void {
 // User-facing Component API & execution
 // ============================================================================
 
+/** Cached dynamic ESM imports per worker so repeated `Import("pkg")` calls are instant. */
+const importCache = new Map<string, Promise<unknown>>();
+
+/**
+ * Dynamically load any browser/ESM-compatible npm package via `https://esm.sh/<pkg>`
+ * (or a direct HTTPS URL).
+ */
+function Import(specifier: string): Promise<unknown> {
+  const trimmed = specifier.trim();
+  if (!trimmed) return Promise.reject(new Error("Import() requires a package name"));
+  const url = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : `https://esm.sh/${trimmed}`;
+
+  const cached = importCache.get(url);
+  if (cached) return cached;
+
+  const promise = import(/* @vite-ignore */ url).catch((err: unknown) => {
+    importCache.delete(url);
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(`Failed to import '${trimmed}' from ${url}: ${msg}`);
+  });
+  importCache.set(url, promise);
+  return promise;
+}
+
 /**
  * Ensure `to` is a valid outgoing edge target before sending/forwarding/emitting.
  * Throwing immediately in the worker gives fast, clear feedback in the logs.
  */
 function assertConnected(to: string): void {
-  if (!targets.includes(to)) {
+  if (!neighbors.includes(to)) {
     throw new Error(`Not connected to ${to}`);
   }
 }
@@ -248,7 +379,7 @@ async function executeUserCode(): Promise<void> {
     assertConnected(to);
 
     const timeoutMs = options.timeoutMs ?? 10000;
-    const id = crypto.randomUUID();
+    const id = uid();
     const msg: SimMessage = {
       id,
       from: component.id,
@@ -283,7 +414,7 @@ async function executeUserCode(): Promise<void> {
 
   const Respond = (request: SimMessage, payload: unknown): void => {
     const reply: SimMessage = {
-      id: crypto.randomUUID(),
+      id: uid(),
       replyTo: request.id,
       isReply: true,
       from: component.id,
@@ -311,7 +442,7 @@ async function executeUserCode(): Promise<void> {
   const Emit = (to: string, payload: unknown): void => {
     assertConnected(to);
     const msg: SimMessage = {
-      id: crypto.randomUUID(),
+      id: uid(),
       from: component.id,
       to,
       origin: component.id,
@@ -324,7 +455,7 @@ async function executeUserCode(): Promise<void> {
 
   const Sleep = (ms: number): Promise<void> =>
     new Promise((resolve) => {
-      const id = crypto.randomUUID();
+      const id = uid();
       const scaledMs = Math.round(Math.max(0, ms) / simSpeed);
       const entry = {
         resolve,
@@ -408,6 +539,7 @@ async function executeUserCode(): Promise<void> {
     Sleep,
     Log,
     SetView,
+    Import,
     Targets,
     TargetInfo,
   };
@@ -429,6 +561,7 @@ async function executeUserCode(): Promise<void> {
     ["Sleep", Sleep],
     ["Log", Log],
     ["SetView", SetView],
+    ["Import", Import],
     ["Targets", Targets],
     ["TargetInfo", TargetInfo],
     ["config", component.config],
@@ -444,8 +577,7 @@ async function executeUserCode(): Promise<void> {
     const fn = new AsyncFunction(...paramNames, component.code);
     await fn(...paramValues);
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    post({ kind: "log", level: LogLevel.Error, data: message });
+    post({ kind: "log", level: LogLevel.Error, data: formatError(err) });
   } finally {
     post({ kind: "done" });
   }

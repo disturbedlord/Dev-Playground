@@ -90,13 +90,21 @@ export function createNodeFromTemplate(
 }
 
 /**
- * Create a directed React Flow edge between `source` and `target`.
+ * Create a directed React Flow edge between `source` and `target`,
+ * preserving which side handles (`left`, `right`, `top`, `bottom`) were connected.
  */
-export function createEdge(source: string, target: string): Edge<EdgeData> {
+export function createEdge(
+  source: string,
+  target: string,
+  sourceHandle = "right",
+  targetHandle = "left",
+): Edge<EdgeData> {
   return {
     id: `e-${source}-${target}`,
     source,
     target,
+    sourceHandle,
+    targetHandle,
     type: "messageEdge",
     zIndex: 1,
     data: {

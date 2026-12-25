@@ -33,6 +33,7 @@ export type DesignAction =
   | { type: "nodes/change"; changes: NodeChange<Node<ComponentData>>[] }
   | { type: "edges/change"; changes: EdgeChange<Edge<EdgeData>>[] }
   | { type: "node/add"; node: Node<ComponentData> }
+  | { type: "node/clone"; id: string }
   | { type: "group/add"; node: Node<ComponentData> }
   | {
       type: "group/createFromRect";
@@ -50,6 +51,7 @@ export type DesignAction =
   | { type: "node/delete"; id: string }
   | { type: "edge/add"; edge: Edge<EdgeData> }
   | { type: "edge/update"; id: string; patch: Partial<EdgeData> }
+  | { type: "edge/delete"; id: string }
   | { type: "design/replace"; state: DesignState }
   | { type: "design/clear" };
 
@@ -79,6 +81,40 @@ export function designReducer(
       return {
         ...state,
         nodes: [...state.nodes, action.node],
+      };
+    }
+
+    case "node/clone": {
+      const src = state.nodes.find((n) => n.id === action.id);
+      if (!src) return state;
+
+      const nextId = toTechnicalName(
+        src.data.label,
+        state.nodes.map((n) => n.id),
+      );
+
+      const cloned: Node<ComponentData> = {
+        id: nextId,
+        type: src.type,
+        parentId: src.parentId,
+        zIndex: src.zIndex,
+        selected: false,
+        position: {
+          x: src.position.x + 32,
+          y: src.position.y + 32,
+        },
+        data: {
+          ...src.data,
+          id: nextId,
+          config: { ...src.data.config },
+          configSchema: src.data.configSchema.map((p) => ({ ...p })),
+        },
+        style: src.style ? { ...src.style } : undefined,
+      };
+
+      return {
+        ...state,
+        nodes: [...state.nodes, cloned],
       };
     }
 
@@ -331,6 +367,13 @@ export function designReducer(
       };
     }
 
+    case "edge/delete": {
+      return {
+        ...state,
+        edges: state.edges.filter((edge) => edge.id !== action.id),
+      };
+    }
+
     case "design/replace": {
       return action.state;
     }
@@ -339,4 +382,75 @@ export function designReducer(
       return { nodes: [], edges: [] };
     }
   }
+}
+
+/** Undo/Redo history wrapper around `DesignState` (capped at 50 snapshots). */
+export type HistoryState = {
+  past: DesignState[];
+  present: DesignState;
+  future: DesignState[];
+};
+
+/** Actions accepted by `historyReducer` (all `DesignAction`s plus undo/redo). */
+export type HistoryAction =
+  | DesignAction
+  | { type: "history/undo" }
+  | { type: "history/redo" };
+
+const MAX_HISTORY = 50;
+
+/**
+ * Determine whether a `DesignAction` should record an undo snapshot.
+ * Skips high-frequency transient changes (dragging frames, selection toggles,
+ * resize measurement ticks) so Ctrl+Z undoes meaningful user edits cleanly.
+ */
+function isUndoableAction(action: DesignAction): boolean {
+  if (action.type === "nodes/change") {
+    return action.changes.some((c) => c.type === "remove");
+  }
+  if (action.type === "edges/change") {
+    return action.changes.some((c) => c.type === "remove");
+  }
+  return true;
+}
+
+/**
+ * History-aware reducer wrapping `designReducer` with Undo/Redo support.
+ */
+export function historyReducer(
+  state: HistoryState,
+  action: HistoryAction,
+): HistoryState {
+  if (action.type === "history/undo") {
+    if (state.past.length === 0) return state;
+    const previous = state.past[state.past.length - 1];
+    return {
+      past: state.past.slice(0, -1),
+      present: previous,
+      future: [state.present, ...state.future],
+    };
+  }
+
+  if (action.type === "history/redo") {
+    if (state.future.length === 0) return state;
+    const next = state.future[0];
+    return {
+      past: [...state.past, state.present].slice(-MAX_HISTORY),
+      present: next,
+      future: state.future.slice(1),
+    };
+  }
+
+  const nextPresent = designReducer(state.present, action);
+  if (nextPresent === state.present) return state;
+
+  if (!isUndoableAction(action)) {
+    return { ...state, present: nextPresent };
+  }
+
+  return {
+    past: [...state.past, state.present].slice(-MAX_HISTORY),
+    present: nextPresent,
+    future: [],
+  };
 }

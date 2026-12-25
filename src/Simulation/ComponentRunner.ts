@@ -17,7 +17,9 @@ import {
   type SimMessage,
   type ToWorker,
 } from "../Types/protocol";
+import { uid } from "../utils/uid";
 import type { EventBus } from "./EventBus";
+import ComponentWorker from "./workers/ComponentWorker?worker&inline";
 
 /**
  * Callbacks provided by SimulationEngine so a runner can route outgoing
@@ -51,12 +53,9 @@ export class ComponentRunner {
     this.bus = bus;
     this.callbacks = callbacks;
 
-    // Vite requires `new URL(..., import.meta.url)` with `{ type: "module" }`
-    // so the worker TypeScript file is bundled and loaded as an ES module.
-    this.worker = new Worker(
-      new URL("./workers/ComponentWorker.ts", import.meta.url),
-      { type: "module" },
-    );
+    // Inline worker via Vite's `?worker&inline` (same-origin Blob URL) so it
+    // never fails due to subpath hosting, CDN CORS, or missing asset paths.
+    this.worker = new ComponentWorker();
 
     this.worker.onmessage = (event: MessageEvent<FromWorker>) => {
       this.handleWorkerMessage(event.data);
@@ -64,7 +63,10 @@ export class ComponentRunner {
 
     // Surface unexpected worker-level syntax or crash errors to the user.
     this.worker.onerror = (event: ErrorEvent) => {
-      const message = event.message || "Unexpected worker error";
+      const details = [event.message, event.filename, event.lineno]
+        .filter(Boolean)
+        .join(" ");
+      const message = details || "Unexpected worker error";
       this.emitLog(LogLevel.Error, message);
       Toast.Error({
         title: `Component '${this.label}' Error`,
@@ -140,7 +142,7 @@ export class ComponentRunner {
 
   private emitLog(level: LogEntry["level"], data: unknown): void {
     const entry: LogEntry = {
-      id: crypto.randomUUID(),
+      id: uid(),
       level,
       from: this.label,
       time: new Date().toLocaleTimeString(),

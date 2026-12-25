@@ -10,6 +10,9 @@
 
 import {
   Background,
+  ConnectionMode,
+  Controls,
+  MiniMap,
   ReactFlow,
   SelectionMode,
   useReactFlow,
@@ -32,12 +35,20 @@ import {
   saveUserTemplate,
 } from "../Library/userTemplates";
 import { clearDesign, loadDesign, saveDesign } from "../Persistence/designStore";
+import {
+  deleteSavedCanvas,
+  getActiveCanvasName,
+  loadSavedCanvases,
+  saveCanvasToLibrary,
+  setActiveCanvasNameStore,
+  type SavedCanvas,
+} from "../Persistence/savedCanvases";
 import { Engine } from "../Simulation/engineInstance";
 import type { CanvasMode, ComponentData, EdgeData } from "../Types/design";
 import type { LogEntry, SimControlEvent, TraceRecord } from "../Types/protocol";
 import { ApiDocsModal } from "./ApiDocsModal";
 import ComponentNode from "./ComponentNode";
-import { designReducer } from "./designReducer";
+import { historyReducer } from "./designReducer";
 import { EdgeInspectorPopover } from "./EdgeInspectorPopover";
 import GroupNode from "./GroupNode";
 import { InspectorPanel } from "./InspectorPanel";
@@ -49,6 +60,7 @@ import TextNode from "./TextNode";
 import Toast from "./Toast";
 import { Toolbar } from "./Toolbar";
 import { TraceDrawer } from "./TraceDrawer";
+import { autoLayoutNodes } from "./utils/autoLayout";
 import { CustomComponentDimensions } from "./utils/ComponentUIConstants";
 import {
   createEdge,
@@ -76,15 +88,23 @@ const MAX_LOGS = 500;
  * Top-level System Sketch Simulator workspace.
  */
 export default function Flow() {
-  const { screenToFlowPosition } = useReactFlow();
+  const { screenToFlowPosition, fitView } = useReactFlow();
 
-  // Initialize canvas state once from localStorage (migrating legacy keys if needed).
-  const [design, dispatch] = useReducer(designReducer, undefined, () => {
+  // Initialize canvas state once from localStorage with Undo/Redo history stack.
+  const [history, dispatch] = useReducer(historyReducer, undefined, () => {
     const loaded = loadDesign();
-    return { nodes: loaded.nodes, edges: loaded.edges };
+    return {
+      past: [],
+      present: { nodes: loaded.nodes, edges: loaded.edges },
+      future: [],
+    };
   });
+  const design = history.present;
+  const canUndo = history.past.length > 0;
+  const canRedo = history.future.length > 0;
 
   const [mode, setMode] = useState<CanvasMode>("Design");
+  const [snapToGrid, setSnapToGrid] = useState(false);
   const [simRunKey, setSimRunKey] = useState(0);
   const [paused, setPaused] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -105,11 +125,18 @@ export default function Flow() {
     x: number;
     y: number;
     nodeIds: string[];
+    edgeId?: string;
   } | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [traces, setTraces] = useState<TraceRecord[]>([]);
   const [userTemplates, setUserTemplates] = useState<Template[]>(() =>
     loadUserTemplates(),
+  );
+  const [savedCanvases, setSavedCanvases] = useState<SavedCanvas[]>(() =>
+    loadSavedCanvases(),
+  );
+  const [activeCanvasName, setActiveCanvasName] = useState<string>(() =>
+    getActiveCanvasName(),
   );
 
   const selectedNode = design.nodes.find((n) => n.id === selectedNodeId);
@@ -127,6 +154,17 @@ export default function Flow() {
     }
     return set;
   }, [selectedTrace]);
+
+  // Node IDs whose traces belong in the "Client Requests" section of TraceDrawer.
+  const clientOriginIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const n of design.nodes) {
+      if (n.data.templateId === "display" || n.data.templateId === "client") {
+        set.add(n.id);
+      }
+    }
+    return set;
+  }, [design.nodes]);
 
   // Subscribe to Engine logs, request traces, and pause/speed control events once on mount.
   useEffect(() => {
@@ -182,6 +220,78 @@ export default function Flow() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [drawGroupMode]);
 
+  // Keyboard shortcuts: Ctrl+Z (Undo), Ctrl+Y / Ctrl+Shift+Z (Redo),
+  // Ctrl+D (Clone selected component), Space (Pause/Resume simulation).
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable ||
+          target.closest(".monaco-editor"))
+      ) {
+        return;
+      }
+
+      const mod = e.ctrlKey || e.metaKey;
+
+      if (mod && e.key.toLowerCase() === "z" && !e.shiftKey) {
+        if (!isSimulating) {
+          e.preventDefault();
+          dispatch({ type: "history/undo" });
+        }
+        return;
+      }
+
+      if (
+        (mod && e.key.toLowerCase() === "y") ||
+        (mod && e.shiftKey && e.key.toLowerCase() === "z")
+      ) {
+        if (!isSimulating) {
+          e.preventDefault();
+          dispatch({ type: "history/redo" });
+        }
+        return;
+      }
+
+      if (mod && e.key.toLowerCase() === "d") {
+        if (!isSimulating) {
+          const selectedComp = design.nodes.find(
+            (n) => n.selected && n.type === "componentNode",
+          );
+          if (selectedComp) {
+            e.preventDefault();
+            dispatch({ type: "node/clone", id: selectedComp.id });
+          }
+        }
+        return;
+      }
+
+      if (e.code === "Space" && isSimulating) {
+        e.preventDefault();
+        Engine.setPaused(!paused);
+        return;
+      }
+
+      // Delete the currently inspected edge on Delete / Backspace even if React Flow lost focus.
+      if (
+        !isSimulating &&
+        selectedEdgeId &&
+        (e.key === "Delete" || e.key === "Backspace")
+      ) {
+        e.preventDefault();
+        dispatch({ type: "edge/delete", id: selectedEdgeId });
+        setSelectedEdgeId(undefined);
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [design.nodes, isSimulating, paused, selectedEdgeId]);
+
   // Stop any running workers if Flow ever unmounts.
   useEffect(() => {
     return () => {
@@ -234,8 +344,30 @@ export default function Flow() {
     [design.nodes, isSimulating],
   );
 
+  const onEdgeContextMenu = useCallback(
+    (event: React.MouseEvent, edge: Edge<EdgeData>) => {
+      if (isSimulating) return;
+      event.preventDefault();
+      setContextMenu({
+        x: event.clientX,
+        y: event.clientY,
+        nodeIds: [],
+        edgeId: edge.id,
+      });
+    },
+    [isSimulating],
+  );
+
   const handleDeleteContextNodes = useCallback(() => {
     if (!contextMenu) return;
+    if (contextMenu.edgeId) {
+      dispatch({ type: "edge/delete", id: contextMenu.edgeId });
+      if (selectedEdgeId === contextMenu.edgeId) {
+        setSelectedEdgeId(undefined);
+      }
+      setContextMenu(null);
+      return;
+    }
     for (const id of contextMenu.nodeIds) {
       dispatch({ type: "node/delete", id });
     }
@@ -243,7 +375,7 @@ export default function Flow() {
       setSelectedNodeId(undefined);
     }
     setContextMenu(null);
-  }, [contextMenu, selectedNodeId]);
+  }, [contextMenu, selectedEdgeId, selectedNodeId]);
 
   const handleAddText = useCallback(() => {
     if (isSimulating) return;
@@ -340,26 +472,15 @@ export default function Flow() {
       // Ignore self-loops.
       if (params.source === params.target) return;
 
-      // Enforce Display <-> Client only connection rule.
-      const srcNode = design.nodes.find((n) => n.id === params.source);
-      const tgtNode = design.nodes.find((n) => n.id === params.target);
-      const srcIsDisplay = srcNode?.data.templateId === "display";
-      const tgtIsDisplay = tgtNode?.data.templateId === "display";
-      if (srcIsDisplay || tgtIsDisplay) {
-        const other = srcIsDisplay ? tgtNode : srcNode;
-        if (other?.data.templateId !== "client") {
-          Toast.Error({
-            title: "Invalid Connection",
-            description: "Display UI can only connect to a Client component.",
-          });
-          return;
-        }
-      }
-
-      const edge = createEdge(params.source, params.target);
+      const edge = createEdge(
+        params.source,
+        params.target,
+        params.sourceHandle ?? undefined,
+        params.targetHandle ?? undefined,
+      );
       dispatch({ type: "edge/add", edge });
     },
-    [design.nodes, isSimulating],
+    [isSimulating],
   );
 
   // Add a template at the center of the current viewport (with slight stagger so stacked clicks are visible).
@@ -418,6 +539,8 @@ export default function Flow() {
       setSelectedTraceId(undefined);
       Engine.load({ version: 2, nodes: design.nodes, edges: design.edges });
       Engine.start();
+      // Remount Display iframes so Targets()/TargetInfo() are seeded synchronously on Run.
+      setSimRunKey((k) => k + 1);
       setMode("Simulate");
     } else {
       Engine.stop();
@@ -429,26 +552,108 @@ export default function Flow() {
     setLogs([]);
     setTraces([]);
     setSelectedTraceId(undefined);
-    setSimRunKey((k) => k + 1);
     Engine.load({ version: 2, nodes: design.nodes, edges: design.edges });
     Engine.start();
+    setSimRunKey((k) => k + 1);
     setMode("Simulate");
     Toast.Success({ title: "Simulation restarted" });
   }, [design.edges, design.nodes]);
 
-  const handleSave = useCallback(() => {
-    saveDesign({ version: 2, nodes: design.nodes, edges: design.edges });
-    Toast.Success({ title: "Saved Successfully" });
-  }, [design.edges, design.nodes]);
+  const handleAutoLayout = useCallback(() => {
+    if (isSimulating) return;
+    const laidOut = autoLayoutNodes(design.nodes, design.edges);
+    dispatch({
+      type: "design/replace",
+      state: { nodes: laidOut, edges: design.edges },
+    });
+    requestAnimationFrame(() => {
+      void fitView({ padding: 0.2, duration: 300 });
+    });
+  }, [design.edges, design.nodes, fitView, isSimulating]);
+
+  const handleChaosRandomCrash = useCallback(() => {
+    const victim = Engine.killRandomNode();
+    if (victim) {
+      Toast.Error({ title: `Chaos: Crashed '${victim}'` });
+    } else {
+      Toast.Error({ title: "No alive workers left to crash" });
+    }
+  }, []);
+
+  const handleChaosPartition = useCallback(() => {
+    Engine.applyGlobalEdgeChaos(
+      { extraLatencyMs: 800, jitterMs: 100, dropRate: 50 },
+      "Network Partition (50% drop, +800ms)",
+    );
+    Toast.Error({ title: "Chaos: Network Partition active" });
+  }, []);
+
+  const handleChaosSlowMobile = useCallback(() => {
+    Engine.applyGlobalEdgeChaos(
+      { extraLatencyMs: 300, jitterMs: 100, dropRate: 5 },
+      "3G Mobile Everywhere (+300ms ±100ms, 5% drop)",
+    );
+    Toast.Error({ title: "Chaos: 3G Mobile applied to all edges" });
+  }, []);
+
+  const handleChaosHealAll = useCallback(() => {
+    Engine.healAllChaos();
+    Toast.Success({ title: "Healed all faults & revived dead nodes" });
+  }, []);
+
+  const handleSave = useCallback(
+    (name: string, saveMode: "replace" | "new") => {
+      const doc = {
+        version: 2 as const,
+        nodes: design.nodes,
+        edges: design.edges,
+      };
+      saveDesign(doc);
+      const saved = saveCanvasToLibrary(name, doc, saveMode);
+      setActiveCanvasName(saved.name);
+      setActiveCanvasNameStore(saved.name);
+      setSavedCanvases(loadSavedCanvases());
+      Toast.Success({
+        title:
+          saveMode === "replace"
+            ? `Updated '${saved.name}'`
+            : `Saved '${saved.name}' to Library`,
+      });
+    },
+    [design.edges, design.nodes],
+  );
+
+  const handleLoadSavedCanvas = useCallback(
+    (canvas: SavedCanvas) => {
+      if (isSimulating) return;
+      dispatch({
+        type: "design/replace",
+        state: { nodes: canvas.doc.nodes, edges: canvas.doc.edges },
+      });
+      setActiveCanvasName(canvas.name);
+      setActiveCanvasNameStore(canvas.name);
+      setSelectedNodeId(undefined);
+      setSelectedEdgeId(undefined);
+      setSelectedTraceId(undefined);
+      Toast.Success({ title: `Loaded '${canvas.name}'` });
+    },
+    [isSimulating],
+  );
+
+  const handleDeleteSavedCanvas = useCallback((id: string) => {
+    deleteSavedCanvas(id);
+    setSavedCanvases(loadSavedCanvases());
+  }, []);
 
   const handleClear = useCallback(() => {
     if (isSimulating) return;
-    if (!window.confirm("Clear all components and edges from the canvas?")) {
-      return;
-    }
     clearDesign();
+    setActiveCanvasName("");
+    setActiveCanvasNameStore("");
     dispatch({ type: "design/clear" });
     setSelectedNodeId(undefined);
+    setSelectedEdgeId(undefined);
+    setSelectedTraceId(undefined);
     Toast.Success({ title: "Cleared Successfully" });
   }, [isSimulating]);
 
@@ -485,8 +690,11 @@ export default function Flow() {
       setSelectedNodeId(undefined);
       setSelectedEdgeId(undefined);
       Toast.Success({ title: `Loaded example: ${example.name}` });
+      requestAnimationFrame(() => {
+        void fitView({ padding: 0.15, duration: 300 });
+      });
     },
-    [isSimulating],
+    [fitView, isSimulating],
   );
 
   const selectTrace = useCallback((traceId: string) => {
@@ -529,13 +737,20 @@ export default function Flow() {
           onNodeDragStop={onNodeDragStop}
           onConnect={onConnect}
           onEdgeClick={onEdgeClick}
+          onEdgeContextMenu={onEdgeContextMenu}
           onSelectionContextMenu={onSelectionContextMenu}
           onNodeContextMenu={onNodeContextMenu}
-          onPaneClick={() => setContextMenu(null)}
+          onPaneClick={() => {
+            setContextMenu(null);
+            setSelectedEdgeId(undefined);
+          }}
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
-          defaultEdgeOptions={{ zIndex: 1 }}
+          connectionMode={ConnectionMode.Loose}
+          defaultEdgeOptions={{ zIndex: 0 }}
           nodesConnectable={!isSimulating}
+          snapToGrid={snapToGrid}
+          snapGrid={[20, 20]}
           selectionKeyCode="Control"
           multiSelectionKeyCode="Control"
           selectionMode={SelectionMode.Partial}
@@ -545,12 +760,31 @@ export default function Flow() {
         >
           <Background bgColor="#F1F5F9" />
 
+          {!showTraces && <Controls position="bottom-left" />}
+
+          {!selectedEdge && !selectedTrace && (
+            <MiniMap
+              position="bottom-right"
+              pannable
+              zoomable
+              nodeColor={(n) => {
+                if (n.type === "groupNode") return "#CBD5E1";
+                if (n.type === "textNode") return "#94A3B8";
+                const data = n.data as ComponentData | undefined;
+                return data?.color ?? getTemplate(data?.templateId ?? "custom").color;
+              }}
+            />
+          )}
+
           <LibraryPanel
             mode={mode}
             drawGroupMode={drawGroupMode}
             userTemplates={userTemplates}
+            savedCanvases={savedCanvases}
             onAddTemplate={handleAddTemplate}
             onDeleteUserTemplate={handleDeleteUserTemplate}
+            onLoadSavedCanvas={handleLoadSavedCanvas}
+            onDeleteSavedCanvas={handleDeleteSavedCanvas}
             onToggleDrawGroup={() => setDrawGroupMode((prev) => !prev)}
             onAddText={handleAddText}
           />
@@ -559,12 +793,25 @@ export default function Flow() {
             mode={mode}
             paused={paused}
             speed={speed}
+            canUndo={canUndo}
+            canRedo={canRedo}
+            snapToGrid={snapToGrid}
             showLogs={showLogs}
             showTraces={showTraces}
             onToggleRun={handleToggleRun}
             onRestart={handleRestart}
             onTogglePause={() => Engine.setPaused(!paused)}
             onChangeSpeed={(s) => Engine.setSpeed(s)}
+            onUndo={() => dispatch({ type: "history/undo" })}
+            onRedo={() => dispatch({ type: "history/redo" })}
+            onToggleSnapToGrid={() => setSnapToGrid((prev) => !prev)}
+            onAutoLayout={handleAutoLayout}
+            onChaosRandomCrash={handleChaosRandomCrash}
+            onChaosPartition={handleChaosPartition}
+            onChaosSlowMobile={handleChaosSlowMobile}
+            onChaosHealAll={handleChaosHealAll}
+            savedCanvasNames={savedCanvases.map((c) => c.name)}
+            activeCanvasName={activeCanvasName}
             onSave={handleSave}
             onClear={handleClear}
             onToggleLogs={() => setShowLogs((prev) => !prev)}
@@ -589,6 +836,10 @@ export default function Flow() {
               onUpdate={(patch) =>
                 dispatch({ type: "edge/update", id: selectedEdge.id, patch })
               }
+              onDelete={() => {
+                dispatch({ type: "edge/delete", id: selectedEdge.id });
+                setSelectedEdgeId(undefined);
+              }}
               onClose={() => setSelectedEdgeId(undefined)}
             />
           )}
@@ -604,6 +855,7 @@ export default function Flow() {
           {showTraces && (
             <TraceDrawer
               traces={traces}
+              clientOriginIds={clientOriginIds}
               selectedTraceId={selectedTraceId}
               onSelect={selectTrace}
               onClear={() => {
@@ -626,10 +878,11 @@ export default function Flow() {
               >
                 <MdDeleteOutline size={16} />
                 <span>
-                  Delete{" "}
-                  {contextMenu.nodeIds.length > 1
-                    ? `${contextMenu.nodeIds.length} selected components`
-                    : "component"}
+                  {contextMenu.edgeId
+                    ? "Delete edge"
+                    : contextMenu.nodeIds.length > 1
+                      ? `Delete ${contextMenu.nodeIds.length} selected components`
+                      : "Delete component"}
                 </span>
               </button>
             </div>

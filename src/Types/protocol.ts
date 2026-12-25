@@ -77,6 +77,8 @@ export type ToWorker =
       targets: string[];
       /** Rich metadata for each connected downstream component returned by `TargetInfo()`. */
       targetInfo: TargetInfo[];
+      /** All connected peer IDs (in either edge direction) allowed for Send/Emit/Forward. */
+      neighbors: string[];
     }
   | {
       kind: "start";
@@ -90,6 +92,7 @@ export type ToWorker =
       kind: "targets";
       targets: string[];
       targetInfo: TargetInfo[];
+      neighbors: string[];
     }
   | {
       /** Live speed/pause update so worker Send() timeouts scale and pause accurately. */
@@ -177,8 +180,10 @@ export type EdgeHopEvent = {
   msgId: string;
   /** Short pill label shown on the moving badge (e.g. "GET key-1", "429", "HIT"). */
   label: string;
-  /** True when the pill represents a reply traveling in reverse along a forward edge. */
+  /** True when the pill represents a reply (green color). */
   isReply: boolean;
+  /** True when the pill should travel in reverse (target -> source) along the edge. */
+  reverse?: boolean;
   /** Base duration of the hop animation in milliseconds (scaled by engine speed). */
   durationMs: number;
 };

@@ -97,6 +97,14 @@ SetView(store);`,
 if (match) Forward(msg, match.id);`,
   },
   {
+    signature: "await Import(pkg)",
+    args: 'pkg: string (npm package like "nanoid", "lodash-es", "lru-cache@10", "marked", or HTTPS ESM URL)',
+    returns: "Promise<Module>",
+    summary: "Dynamically loads any browser/ESM-compatible npm package from esm.sh (cached). Works identically in both Component Workers and Display <script>. Node-only packages (fs/net) are not supported.",
+    example: `const { nanoid } = await Import("nanoid");
+const code = nanoid(6);`,
+  },
+  {
     signature: "config & self",
     args: "globals",
     returns: "config: Record<string, any>  |  self: { id, label }",
@@ -107,25 +115,33 @@ if (match) Forward(msg, match.id);`,
 
 const DISPLAY_APIS: ApiDocItem[] = [
   {
-    signature: "await Send(payload, options?)",
-    args: "payload: any, options?: { timeoutMs?: number }",
+    signature: "await Send(payload, options?)  |  await Send(to, payload, options?)",
+    args: "to?: string (defaults to Targets()[0]), payload: any, options?: { timeoutMs?: number }",
     returns: "Promise<any>",
-    summary: "Sends a request directly to the connected Client component and resolves with its Respond() value.",
+    summary: "Sends a request directly from Display to any connected backend component (no separate Client node needed) and resolves with its Respond() value.",
     example: `const res = await Send({ op: "SHORTEN", longUrl: "https://example.com" });
 document.getElementById("out").textContent = res.shortUrl;`,
   },
   {
-    signature: "Emit(payload)",
-    args: "payload: any",
+    signature: "Emit(payload)  |  Emit(to, payload)",
+    args: "to?: string (defaults to Targets()[0]), payload: any",
     returns: "void",
-    summary: "Fire-and-forget message to the connected Client component.",
+    summary: "Fire-and-forget message to a connected downstream component.",
     example: `Emit({ event: "button_clicked" });`,
+  },
+  {
+    signature: "Targets()  |  TargetInfo()",
+    args: "none",
+    returns: "string[]  |  Array<{ id, label, edgeLabel }>",
+    summary: "Returns currently alive downstream targets connected to this Display.",
+    example: `const targets = Targets();
+if (targets.length) await Send(targets[0], { op: "GET", key: "k1" });`,
   },
   {
     signature: "onMessage(callback)",
     args: "callback: (payload: any) => void",
     returns: "void",
-    summary: "Registers a listener for unsolicited messages pushed from the connected Client.",
+    summary: "Registers a listener for unsolicited messages pushed to this Display.",
     example: `onMessage((data) => {
   console.log("Pushed update:", data);
 });`,

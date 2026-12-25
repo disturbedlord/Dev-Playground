@@ -27,6 +27,45 @@ type InspectorPanelProps = {
 };
 
 const INSPECTOR_WIDTH_KEY = "inspectorWidth.v1";
+const EDITOR_FONT_SIZE_KEY = "editorFontSize.v1";
+
+function loadEditorFontSize(): number {
+  try {
+    const raw = localStorage.getItem(EDITOR_FONT_SIZE_KEY);
+    if (raw) {
+      const parsed = Number(raw);
+      if (!Number.isNaN(parsed) && parsed >= 10 && parsed <= 28) return parsed;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return 13;
+}
+
+/** Minimal starter HTML+CSS+JS template used by the "Fresh Display" reset button. */
+const FRESH_DISPLAY_HTML = `<style>
+  * { box-sizing: border-box; font-family: system-ui, sans-serif; }
+  body { margin: 0; padding: 12px; background: #f8fafc; color: #0f172a; font-size: 13px; }
+  button { padding: 6px 12px; border: none; border-radius: 6px; background: #2563eb; color: #fff; font-weight: 600; cursor: pointer; }
+  #out { margin-top: 10px; padding: 8px; background: #fff; border: 1px solid #e2e8f0; border-radius: 6px; }
+</style>
+
+<button id="btn">Send Request</button>
+<div id="out">Ready...</div>
+
+<script>
+  const out = document.getElementById("out");
+  document.getElementById("btn").onclick = async () => {
+    out.textContent = "Sending...";
+    try {
+      const res = await Send({ op: "GET", key: "hello" });
+      out.textContent = JSON.stringify(res);
+    } catch (err) {
+      out.textContent = "Error: " + err.message;
+    }
+  };
+</script>
+`;
 
 function loadInspectorWidth(): number {
   try {
@@ -55,8 +94,22 @@ export function InspectorPanel({
     node.data.configSchema.length > 0 ? "config" : "code",
   );
   const [width, setWidth] = useState<number>(loadInspectorWidth);
+  const [fontSize, setFontSize] = useState<number>(loadEditorFontSize);
   const [showIconPicker, setShowIconPicker] = useState(false);
+
+  const changeFontSize = (delta: number) => {
+    setFontSize((prev) => {
+      const next = Math.min(28, Math.max(10, prev + delta));
+      try {
+        localStorage.setItem(EDITOR_FONT_SIZE_KEY, String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
   const [draftLabel, setDraftLabel] = useState(node.data.label);
+  const [editorResetKey, setEditorResetKey] = useState(0);
 
   const isSimulating = mode === "Simulate";
   const template = getTemplate(node.data.templateId);
@@ -135,7 +188,9 @@ export function InspectorPanel({
               size: 18,
               style: { color: accentColor },
             })}
-            <span className="text-[10px] font-semibold text-slate-500">Icon</span>
+            <span className="text-[10px] font-semibold text-slate-500">
+              Icon
+            </span>
           </button>
 
           <input
@@ -273,6 +328,49 @@ export function InspectorPanel({
         >
           {node.data.templateId === "display" ? "HTML" : "Code"}
         </button>
+
+        {/* Code Editor Zoom Out / Zoom In controls */}
+        {activeTab === "code" && (
+          <div className="ml-auto flex flex-row items-center gap-1 self-center">
+            {node.data.templateId === "display" && !isSimulating && (
+              <button
+                type="button"
+                title="Reset Display to minimal starter HTML/CSS/JS"
+                onClick={() => {
+                  dispatch({
+                    type: "node/update",
+                    id: node.id,
+                    patch: { code: FRESH_DISPLAY_HTML },
+                  });
+                  setEditorResetKey((k) => k + 1);
+                  setActiveTab("code");
+                }}
+                className="mr-1.5 text-[11px] font-semibold text-blue-600 hover:text-blue-800 bg-blue-50 hover:bg-blue-100 px-2 py-0.5 rounded cursor-pointer transition-colors"
+              >
+                Minimal Starter Code
+              </button>
+            )}
+            <button
+              type="button"
+              title="Zoom out editor font"
+              onClick={() => changeFontSize(-1)}
+              className="px-1.5 py-0.5 text-xs font-mono font-bold text-slate-600 hover:bg-slate-200 rounded cursor-pointer"
+            >
+              A-
+            </button>
+            <span className="text-[10px] font-mono text-slate-500 w-7 text-center">
+              {fontSize}px
+            </span>
+            <button
+              type="button"
+              title="Zoom in editor font"
+              onClick={() => changeFontSize(1)}
+              className="px-1.5 py-0.5 text-xs font-mono font-bold text-slate-600 hover:bg-slate-200 rounded cursor-pointer"
+            >
+              A+
+            </button>
+          </div>
+        )}
         {isSimulating && (
           <span className="ml-auto self-center text-[10px] font-semibold text-amber-700 bg-amber-100 px-2 py-0.5 rounded">
             Read-only while running
@@ -296,8 +394,10 @@ export function InspectorPanel({
         />
       ) : (
         <CodeEditor
+          key={editorResetKey}
           code={node.data.code}
           readOnly={isSimulating}
+          fontSize={fontSize}
           language={node.data.templateId === "display" ? "html" : "javascript"}
           onChange={(nextCode) =>
             dispatch({

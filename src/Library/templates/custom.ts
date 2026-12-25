@@ -29,6 +29,7 @@ export const customTemplate: Template = {
 // await Sleep(ms);                     // Pause this loop for ms milliseconds
 // Log(data, LogLevel.Info);            // Write to Log Viewer (Info | Warning | Error)
 // SetView(data);                       // Show live Map/Object table, Array list, or text on node
+// const mod = await Import("nanoid");  // Load any ESM npm package via esm.sh
 // Targets();                           // Array of connected downstream component IDs
 // config;                              // Object of parameter values from Config tab
 // self;                                // { id, label } of this component

@@ -18,6 +18,7 @@ import {
 } from "@xyflow/react";
 import { memo, useEffect, useRef, useState } from "react";
 import { useDesignContext } from "../Contexts/DesignContext";
+import { getNetworkProfile } from "../Library/networkProfiles";
 import { Engine } from "../Simulation/engineInstance";
 import type { EdgeData } from "../Types/design";
 import type { EdgeHopEvent, SimControlEvent } from "../Types/protocol";
@@ -27,6 +28,7 @@ type MovingPill = {
   traceId: string;
   label: string;
   isReply: boolean;
+  reverse: boolean;
   durationMs: number;
   /** Normalized progress along the path [0..1]. */
   progress: number;
@@ -44,16 +46,21 @@ function MessageEdge({
   target,
   sourceX,
   sourceY,
+  sourcePosition,
   targetX,
   targetY,
+  targetPosition,
+  selected,
   data,
 }: EdgeProps & { data?: EdgeData }) {
   const { selectTrace, highlightedEdges } = useDesignContext();
   const [edgePath, labelX, labelY] = getSimpleBezierPath({
     sourceX,
     sourceY,
+    sourcePosition,
     targetX,
     targetY,
+    targetPosition,
   });
 
   const hiddenPathRef = useRef<SVGPathElement | null>(null);
@@ -64,6 +71,20 @@ function MessageEdge({
   const isHighlighted =
     highlightedEdges.has(`${source}->${target}`) ||
     highlightedEdges.has(`${target}->${source}`);
+
+  const profile = getNetworkProfile(data?.networkProfile);
+  const showProfileBadge = profile && profile.id !== "lan";
+  const edgeStyle: React.CSSProperties | undefined = isHighlighted
+    ? { stroke: "#F59E0B", strokeWidth: 3 }
+    : selected
+      ? { stroke: "#2563EB", strokeWidth: 2.5 }
+      : showProfileBadge
+        ? {
+            stroke: profile.color,
+            strokeDasharray: profile.strokeDasharray,
+            strokeWidth: 1.75,
+          }
+        : undefined;
 
   useEffect(() => {
     let rafId = 0;
@@ -82,8 +103,8 @@ function MessageEdge({
           const nextProgress = p.progress + dt / Math.max(50, p.durationMs);
           if (nextProgress >= 1) continue;
 
-          // Replies travel in reverse (1 -> 0) along the forward edge.
-          const t = p.isReply ? 1 - nextProgress : nextProgress;
+          // Travel in reverse (1 -> 0) for replies or B -> A requests along an A -> B edge.
+          const t = p.reverse ? 1 - nextProgress : nextProgress;
           const pt =
             pathEl && totalLen > 0
               ? pathEl.getPointAtLength(t * totalLen)
@@ -119,7 +140,8 @@ function MessageEdge({
       (hop) => {
         const pathEl = hiddenPathRef.current;
         const totalLen = pathEl ? pathEl.getTotalLength() : 0;
-        const startT = hop.isReply ? 1 : 0;
+        const reverse = hop.reverse ?? hop.isReply;
+        const startT = reverse ? 1 : 0;
         const pt =
           pathEl && totalLen > 0
             ? pathEl.getPointAtLength(startT * totalLen)
@@ -130,6 +152,7 @@ function MessageEdge({
           traceId: hop.traceId,
           label: hop.label,
           isReply: hop.isReply,
+          reverse,
           durationMs: hop.durationMs,
           progress: 0,
           x: pt.x,
@@ -176,11 +199,8 @@ function MessageEdge({
       <BaseEdge
         id={id}
         path={edgePath}
-        style={
-          isHighlighted
-            ? { stroke: "#F59E0B", strokeWidth: 3 }
-            : undefined
-        }
+        style={edgeStyle}
+        interactionWidth={20}
       />
 
       {/* Hidden SVG path used solely to sample exact (x, y) coordinates along the curve */}
@@ -193,17 +213,30 @@ function MessageEdge({
       />
 
       <EdgeLabelRenderer>
-        {/* Optional static edge label pill (e.g. "/users", "shard-0") */}
-        {data?.label && (
+        {/* Optional static edge label and/or network profile badge */}
+        {(data?.label || showProfileBadge) && (
           <div
             style={{
               position: "absolute",
               transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)`,
               pointerEvents: "none",
             }}
-            className="bg-white/95 border border-slate-300 text-slate-700 text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded shadow-xs"
+            className="flex flex-row items-center gap-1"
           >
-            {data.label}
+            {data?.label && (
+              <span className="bg-white/95 border border-slate-300 text-slate-700 text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded shadow-xs">
+                {data.label}
+              </span>
+            )}
+            {showProfileBadge && (
+              <span
+                style={{ borderColor: profile.color, color: profile.color }}
+                className="bg-white/95 border text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded shadow-xs whitespace-nowrap"
+              >
+                {profile.label}
+                {data?.extraLatencyMs ? ` · ${data.extraLatencyMs}ms` : ""}
+              </span>
+            )}
           </div>
         )}
 

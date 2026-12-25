@@ -23,6 +23,7 @@ import {
   type TargetInfo,
   type TraceRecord,
 } from "../Types/protocol";
+import { uid } from "../utils/uid";
 import { ComponentRunner } from "./ComponentRunner";
 import { EventBus } from "./EventBus";
 
@@ -35,6 +36,7 @@ export const HOP_MS = 400;
 /** Live chaos parameters stored per directed edge (`source->target`). */
 export type EdgeChaos = {
   extraLatencyMs: number;
+  jitterMs: number;
   dropRate: number;
 };
 
@@ -45,6 +47,7 @@ type NodeBlueprint = {
   config: Record<string, number | string | boolean>;
   targets: string[];
   targetInfo: TargetInfo[];
+  neighbors: string[];
 };
 
 /** A scheduled delivery or hop animation that can be paused, resumed, or dropped. */
@@ -97,10 +100,17 @@ export class SimulationEngine {
   private runners: Map<string, ComponentRunner> = new Map();
   private blueprints: Map<string, NodeBlueprint> = new Map();
   private adjacency: Map<string, string[]> = new Map();
+  /** Undirected adjacency (both directions of every drawn edge) for bidirectional Send/Emit. */
+  private neighbors: Map<string, Set<string>> = new Map();
   private edgeChaos: Map<string, EdgeChaos> = new Map();
+  private baselineEdgeChaos: Map<string, EdgeChaos> = new Map();
   private deadNodes: Set<string> = new Set();
-  /** Maps each Display node ID to its connected Client node ID (no worker spawned for Display). */
-  private displayNodes: Map<string, string | null> = new Map();
+  /** Set of Display node IDs (run in sandboxed iframes, no Web Worker spawned). */
+  private displayNodes: Set<string> = new Set();
+  /** Target metadata per Display node so Display's Targets()/TargetInfo() stay synced. */
+  private displayTargetInfo: Map<string, TargetInfo[]> = new Map();
+  /** Undirected neighbor metadata per Display node as fallback when edges are drawn into Display. */
+  private displayNeighborInfo: Map<string, TargetInfo[]> = new Map();
   private tasks: Map<string, PausableTask> = new Map();
   private traces: Map<string, TraceRecord> = new Map();
   private running = false;
@@ -116,48 +126,79 @@ export class SimulationEngine {
     this.stop();
 
     this.adjacency.clear();
+    this.neighbors.clear();
     this.edgeChaos.clear();
+    this.baselineEdgeChaos.clear();
     this.blueprints.clear();
     this.deadNodes.clear();
     this.displayNodes.clear();
+    this.displayTargetInfo.clear();
+    this.displayNeighborInfo.clear();
 
     const labelById = new Map<string, string>();
-    const templateById = new Map<string, string>();
     const targetInfoBySource = new Map<string, TargetInfo[]>();
+    const neighborInfoByNode = new Map<string, TargetInfo[]>();
 
     for (const node of doc.nodes) {
       this.adjacency.set(node.id, []);
+      this.neighbors.set(node.id, new Set());
       targetInfoBySource.set(node.id, []);
+      neighborInfoByNode.set(node.id, []);
       labelById.set(node.id, node.data.label);
-      templateById.set(node.id, node.data.templateId);
       if (node.data.templateId === "display") {
-        this.displayNodes.set(node.id, null);
+        this.displayNodes.add(node.id);
       }
     }
 
     for (const edge of doc.edges) {
+      const edgeLabel = edge.data?.label?.trim() ?? "";
       const list = this.adjacency.get(edge.source);
       if (list && !list.includes(edge.target)) {
         list.push(edge.target);
         targetInfoBySource.get(edge.source)?.push({
           id: edge.target,
           label: labelById.get(edge.target) ?? edge.target,
-          edgeLabel: edge.data?.label?.trim() ?? "",
+          edgeLabel,
+        });
+      }
+      // Register both directions so B -> A works over a single A -> B link.
+      if (!this.neighbors.get(edge.source)?.has(edge.target)) {
+        this.neighbors.get(edge.source)?.add(edge.target);
+        neighborInfoByNode.get(edge.source)?.push({
+          id: edge.target,
+          label: labelById.get(edge.target) ?? edge.target,
+          edgeLabel,
+        });
+      }
+      if (!this.neighbors.get(edge.target)?.has(edge.source)) {
+        this.neighbors.get(edge.target)?.add(edge.source);
+        neighborInfoByNode.get(edge.target)?.push({
+          id: edge.source,
+          label: labelById.get(edge.source) ?? edge.source,
+          edgeLabel,
         });
       }
 
-      // Record Display <-> Client pairing regardless of which direction the edge was drawn.
-      if (templateById.get(edge.source) === "display") {
-        this.displayNodes.set(edge.source, edge.target);
-      } else if (templateById.get(edge.target) === "display") {
-        this.displayNodes.set(edge.target, edge.source);
-      }
-
-      // Initialize per-edge chaos settings from the DesignDoc.
-      this.edgeChaos.set(`${edge.source}->${edge.target}`, {
+      // Initialize per-edge chaos settings from the DesignDoc (and save baseline for Heal All).
+      const initialChaos: EdgeChaos = {
         extraLatencyMs: Math.max(0, Number(edge.data?.extraLatencyMs) || 0),
+        jitterMs: Math.max(0, Number(edge.data?.jitterMs) || 0),
         dropRate: Math.min(100, Math.max(0, Number(edge.data?.dropRate) || 0)),
-      });
+      };
+      const key = `${edge.source}->${edge.target}`;
+      this.edgeChaos.set(key, { ...initialChaos });
+      this.baselineEdgeChaos.set(key, { ...initialChaos });
+    }
+
+    for (const displayId of this.displayNodes) {
+      this.displayTargetInfo.set(
+        displayId,
+        [...(targetInfoBySource.get(displayId) ?? [])],
+      );
+      this.displayNeighborInfo.set(
+        displayId,
+        [...(neighborInfoByNode.get(displayId) ?? [])],
+      );
     }
 
     // Store blueprints and spawn runners (skip Display nodes and visual-only Group/Text nodes).
@@ -177,6 +218,7 @@ export class SimulationEngine {
         config: node.data.config ?? {},
         targets: [...(this.adjacency.get(node.id) ?? [])],
         targetInfo: [...(targetInfoBySource.get(node.id) ?? [])],
+        neighbors: [...(this.neighbors.get(node.id) ?? [])],
       };
       this.blueprints.set(node.id, blueprint);
       this.spawnRunner(blueprint);
@@ -363,12 +405,57 @@ export class SimulationEngine {
   }
 
   /**
+   * Chaos preset: kill a random currently alive worker node and return its label.
+   */
+  killRandomNode(): string | null {
+    if (!this.running) return null;
+    const aliveIds = [...this.runners.keys()].filter(
+      (id) => !this.deadNodes.has(id),
+    );
+    if (aliveIds.length === 0) return null;
+    const victimId = aliveIds[Math.floor(Math.random() * aliveIds.length)];
+    const label = this.blueprints.get(victimId)?.label ?? victimId;
+    this.killNode(victimId);
+    return label;
+  }
+
+  /**
+   * Chaos preset: apply a latency/jitter/drop profile across every edge live.
+   */
+  applyGlobalEdgeChaos(chaos: EdgeChaos, description: string): void {
+    if (!this.running) return;
+    for (const key of this.edgeChaos.keys()) {
+      this.edgeChaos.set(key, { ...chaos });
+    }
+    this.emitEngineLog(LogLevel.Warning, `Chaos preset applied: ${description}`);
+  }
+
+  /**
+   * Chaos preset: revive all dead nodes and restore all edges to their initial
+   * DesignDoc latency/jitter/drop values.
+   */
+  healAllChaos(): void {
+    if (!this.running) return;
+    for (const deadId of [...this.deadNodes]) {
+      this.reviveNode(deadId);
+    }
+    for (const [key, base] of this.baselineEdgeChaos.entries()) {
+      this.edgeChaos.set(key, { ...base });
+    }
+    this.emitEngineLog(
+      LogLevel.Info,
+      "Chaos healed: all nodes revived & edges restored",
+    );
+  }
+
+  /**
    * Live chaos action: update extra latency (ms) and packet drop (%) on an edge.
    */
   setEdgeChaos(source: string, target: string, chaos: Partial<EdgeChaos>): void {
     const key = `${source}->${target}`;
     const current = this.edgeChaos.get(key) ?? {
       extraLatencyMs: 0,
+      jitterMs: 0,
       dropRate: 0,
     };
     this.edgeChaos.set(key, {
@@ -376,6 +463,10 @@ export class SimulationEngine {
         chaos.extraLatencyMs !== undefined
           ? Math.max(0, chaos.extraLatencyMs)
           : current.extraLatencyMs,
+      jitterMs:
+        chaos.jitterMs !== undefined
+          ? Math.max(0, chaos.jitterMs)
+          : current.jitterMs,
       dropRate:
         chaos.dropRate !== undefined
           ? Math.min(100, Math.max(0, chaos.dropRate))
@@ -384,35 +475,60 @@ export class SimulationEngine {
   }
 
   /**
-   * Send a message from a Display node's sandboxed iframe to its connected Client.
-   * Display and its attached Client act as one logical unit: the message is
-   * delivered directly to Client with 0ms delay and no separate trace/edge hop.
+   * Return currently alive downstream targets and metadata for a Display node.
+   */
+  getDisplayTargets(displayId: string): {
+    targets: string[];
+    targetInfo: TargetInfo[];
+  } {
+    const outgoing = (this.displayTargetInfo.get(displayId) ?? []).filter(
+      (info) => !this.deadNodes.has(info.id),
+    );
+    // If no outgoing edges exist, fall back to incoming connected neighbors so
+    // Display still sees its connected components regardless of drag direction.
+    const liveInfo =
+      outgoing.length > 0
+        ? outgoing
+        : (this.displayNeighborInfo.get(displayId) ?? []).filter(
+            (info) => !this.deadNodes.has(info.id),
+          );
+    return {
+      targets: liveInfo.map((info) => info.id),
+      targetInfo: liveInfo.map((info) => ({ ...info })),
+    };
+  }
+
+  /**
+   * Send a message directly from a Display node's sandboxed iframe to a
+   * connected downstream component (defaults to the first alive target).
    */
   sendFromDisplay(
     displayId: string,
     msgId: string,
     payload: unknown,
+    to?: string,
   ): string | null {
     if (!this.running) return "Simulation is not running";
-    const clientId = this.displayNodes.get(displayId);
-    if (!clientId) return "Display is not connected to a Client component";
-    if (this.deadNodes.has(clientId)) {
-      return `Connection refused: ${clientId} is dead`;
+    const { targets } = this.getDisplayTargets(displayId);
+    const aliveNeighbors = [...(this.neighbors.get(displayId) ?? [])].filter(
+      (id) => !this.deadNodes.has(id),
+    );
+    const targetId = to ?? targets[0] ?? aliveNeighbors[0];
+    if (!targetId) return "Display is not connected to any component";
+    if (!aliveNeighbors.includes(targetId)) {
+      return `Display is not connected to '${targetId}'`;
     }
-
-    const clientRunner = this.runners.get(clientId);
-    if (!clientRunner) return `Client '${clientId}' is not running`;
 
     const msg: SimMessage = {
       id: msgId,
       from: displayId,
-      to: clientId,
+      to: targetId,
       origin: displayId,
       isReply: false,
-      path: [displayId, clientId],
+      path: [displayId, targetId],
       payload,
     };
-    clientRunner.post({ kind: "deliver", msg });
+    this.route(msg);
     return null;
   }
 
@@ -424,8 +540,10 @@ export class SimulationEngine {
     level: LogEntry["level"],
     data: unknown,
   ): void {
+    // Only record Display logs while the simulation is actively running.
+    if (!this.running) return;
     const entry: LogEntry = {
-      id: crypto.randomUUID(),
+      id: uid(),
       level,
       from: label,
       time: new Date().toLocaleTimeString(),
@@ -466,13 +584,10 @@ export class SimulationEngine {
     }
 
     if (!msg.isReply) {
-      // Allow Display <-> Client in either direction even if edge was drawn Client -> Display.
-      const targets = this.adjacency.get(msg.from) ?? [];
-      const isDisplayPair =
-        this.displayNodes.get(msg.from) === msg.to ||
-        this.displayNodes.get(msg.to) === msg.from;
-
-      if (!targets.includes(msg.to) && !isDisplayPair) {
+      const forwardTargets = this.adjacency.get(msg.from) ?? [];
+      const isForwardEdge = forwardTargets.includes(msg.to);
+      const isConnected = this.neighbors.get(msg.from)?.has(msg.to) ?? false;
+      if (!isConnected) {
         this.emitEngineLog(
           LogLevel.Error,
           `${msg.from} is not connected to ${msg.to}`,
@@ -480,7 +595,9 @@ export class SimulationEngine {
         return;
       }
 
-      const chaos = this.edgeChaos.get(`${msg.from}->${msg.to}`);
+      const chaos =
+        this.edgeChaos.get(`${msg.from}->${msg.to}`) ??
+        this.edgeChaos.get(`${msg.to}->${msg.from}`);
       const dropRate = chaos?.dropRate ?? 0;
       if (dropRate > 0 && Math.random() * 100 < dropRate) {
         this.emitEngineLog(
@@ -494,11 +611,18 @@ export class SimulationEngine {
       const pillLabel = formatPacketLabel(msg);
       this.recordTraceHop(traceId, msg, pillLabel, "in-flight");
 
-      const hopDuration = Math.round((HOP_MS + (chaos?.extraLatencyMs ?? 0)) / this.speed);
-      if (targets.includes(msg.to)) {
-        this.emitEdgeHop(msg.from, msg.to, msg.id, traceId, pillLabel, false, hopDuration);
+      const jitter = chaos?.jitterMs
+        ? Math.round((Math.random() * 2 - 1) * chaos.jitterMs)
+        : 0;
+      const hopDuration = Math.max(
+        50,
+        Math.round((HOP_MS + (chaos?.extraLatencyMs ?? 0) + jitter) / this.speed),
+      );
+      if (isForwardEdge) {
+        this.emitEdgeHop(msg.from, msg.to, msg.id, traceId, pillLabel, false, hopDuration, false);
       } else {
-        this.emitEdgeHop(msg.to, msg.from, msg.id, traceId, pillLabel, true, hopDuration);
+        // Sending B -> A over an edge drawn A -> B: animate blue pill in reverse along A -> B.
+        this.emitEdgeHop(msg.to, msg.from, msg.id, traceId, pillLabel, false, hopDuration, true);
       }
 
       this.schedule(
@@ -518,13 +642,6 @@ export class SimulationEngine {
         hopDuration,
         traceId,
       );
-      return;
-    }
-
-    // Reply path: if replying back to a Display node, deliver immediately (0ms,
-    // no extra hop or trace entry) so Display + Client act as one unit.
-    if (this.displayNodes.has(msg.to)) {
-      this.bus.emit(`display:${msg.to}`, msg);
       return;
     }
 
@@ -582,7 +699,7 @@ export class SimulationEngine {
     if ((!originRunner && !originIsDisplay) || this.deadNodes.has(originalMsg.origin)) return;
 
     const errorReply: SimMessage = {
-      id: crypto.randomUUID(),
+      id: uid(),
       replyTo: originalMsg.id,
       isReply: true,
       from: originalMsg.to,
@@ -624,6 +741,7 @@ export class SimulationEngine {
       },
       targets: live.targets,
       targetInfo: live.targetInfo,
+      neighbors: live.neighbors,
     });
     runner.post({ kind: "control", paused: this.paused, speed: this.speed });
 
@@ -631,25 +749,27 @@ export class SimulationEngine {
   }
 
   /**
-   * Filter a node's downstream targets to only those currently alive.
+   * Filter a node's downstream targets and undirected neighbors to only those currently alive.
    */
   private getLiveTargets(bp: NodeBlueprint): {
     targets: string[];
     targetInfo: TargetInfo[];
+    neighbors: string[];
   } {
     return {
       targets: bp.targets.filter((t) => !this.deadNodes.has(t)),
       targetInfo: bp.targetInfo.filter((info) => !this.deadNodes.has(info.id)),
+      neighbors: bp.neighbors.filter((n) => !this.deadNodes.has(n)),
     };
   }
 
   /**
-   * Push updated live `targets` and `targetInfo` to every running upstream
-   * component that has an outgoing edge to `changedNodeId`.
+   * Push updated live `targets`, `targetInfo`, and `neighbors` to every running
+   * component connected to `changedNodeId`.
    */
   private syncNeighborsOf(changedNodeId: string): void {
     for (const [id, bp] of this.blueprints.entries()) {
-      if (!bp.targets.includes(changedNodeId)) continue;
+      if (!bp.neighbors.includes(changedNodeId)) continue;
       const runner = this.runners.get(id);
       if (!runner) continue;
       const live = this.getLiveTargets(bp);
@@ -657,7 +777,13 @@ export class SimulationEngine {
         kind: "targets",
         targets: live.targets,
         targetInfo: live.targetInfo,
+        neighbors: live.neighbors,
       });
+    }
+    // Also sync any Display nodes connected to `changedNodeId`.
+    for (const displayId of this.displayNodes) {
+      const live = this.getDisplayTargets(displayId);
+      this.bus.emit(`display-targets:${displayId}`, live);
     }
   }
 
@@ -692,13 +818,15 @@ export class SimulationEngine {
     label: string,
     isReply: boolean,
     durationMs: number,
+    reverse?: boolean,
   ): void {
     const hop: EdgeHopEvent = {
-      hopId: crypto.randomUUID(),
+      hopId: uid(),
       traceId,
       msgId,
       label,
       isReply,
+      reverse: reverse ?? isReply,
       durationMs,
     };
     this.bus.emit(`edge:${source}->${target}`, hop);
@@ -773,7 +901,7 @@ export class SimulationEngine {
   }
 
   private schedule(fn: () => void, ms: number, traceId?: string): void {
-    const id = crypto.randomUUID();
+    const id = uid();
     const task: PausableTask = {
       id,
       traceId,
@@ -794,7 +922,7 @@ export class SimulationEngine {
 
   private emitEngineLog(level: LogEntry["level"], message: string): void {
     const entry: LogEntry = {
-      id: crypto.randomUUID(),
+      id: uid(),
       level,
       from: "Engine",
       time: new Date().toLocaleTimeString(),

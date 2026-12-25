@@ -17,12 +17,18 @@ import type { Template } from "../types";
 export const displayTemplate: Template = {
   id: "display",
   name: "Display UI",
-  description: "Sandboxed HTML/CSS/JS UI that calls a connected Client on demand",
+  description:
+    "Sandboxed HTML/CSS/JS UI that calls a connected Client on demand",
   icon: MdMonitor,
   color: "#0284C7",
   builtIn: true,
   configSchema: [],
-  code: `<!-- ==========================================================
+  code: `
+  <!--***********************************************************
+  Click on 'Minimal Starter Code' for a base template
+  ************************************************************-->
+
+  <!-- ==========================================================
   DISPLAY UI (HTML + CSS + JS)
   Connect this Display to a Client (set Client mode = "on-demand").
   Available globals inside <script>:
@@ -31,27 +37,53 @@ export const displayTemplate: Template = {
     onMessage((payload) => { ... });  // Receive pushed messages from Client
     Log(data, "Info"|"Warning"|"Error");
 =========================================================== -->
-<style>
-  * { box-sizing: border-box; font-family: system-ui, sans-serif; }
-  body { margin: 0; padding: 10px; background: #f8fafc; color: #0f172a; font-size: 12px; }
-  .row { display: flex; gap: 6px; margin-bottom: 6px; }
-  input { flex: 1; padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12px; }
-  button { padding: 5px 10px; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; color: #fff; font-size: 12px; }
-  .get { background: #2563eb; }
-  .set { background: #059669; }
-  #out { background: #0f172a; color: #e2e8f0; border-radius: 6px; padding: 8px; height: 115px; overflow-y: auto; font-family: monospace; font-size: 11px; white-space: pre-wrap; }
-</style>
+ <style>
+        * { box-sizing: border-box; }
 
-<div class="row">
-  <input id="key" value="key-1" placeholder="Key" />
-  <input id="val" value="hello" placeholder="Value (for SET)" />
-</div>
-<div class="row">
-  <button class="get" id="btnGet">GET</button>
-  <button class="set" id="btnSet">SET</button>
-</div>
-<div id="out">Click Run, then GET or SET to call the system...</div>
+        body {
+            margin: 0;
+            min-height: 100vh;
+            display: grid;
+            place-items: center;
+            background: #0f1117;
+            color: #e5e7eb;
+            font-family: Inter, sans-serif;
+        }
 
+        h1 {
+            font-size: 28px;
+            letter-spacing: -1.5px;
+            animation: fadeIn 1s ease both;
+        }
+
+        h1 span {
+            background: linear-gradient(90deg, #818cf8, #c084fc, #818cf8);
+            background-size: 200% auto;
+            color: transparent;
+            background-clip: text;
+            animation: shimmer 3s linear infinite;
+        }
+
+        p {
+            color: #9ca3af;
+            font-size: 14px;
+            text-align: center;
+        }
+
+        @keyframes shimmer {
+            to { background-position: 200% center; }
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(12px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+    </style>
+
+   <main>
+        <h1>Dev <span>Playground</span></h1>
+        <p>Hello, World!</p>
+    </main>
 <script>
   const out = document.getElementById("out");
   const keyEl = document.getElementById("key");

@@ -22,3 +22,16 @@ body {
 .react-flow__node-groupNode {
   z-index: -10 !important;
 }
+
+/* Keep edges below components, and always elevate the selected component + its toolbar on top */
+.react-flow__edges {
+  z-index: 0 !important;
+}
+
+.react-flow__node-componentNode {
+  z-index: 10;
+}
+
+.react-flow__node-componentNode.selected {
+  z-index: 50 !important;
+}
