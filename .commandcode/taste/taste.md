@@ -1,0 +1,1 @@
+- Prefers follow-up questions in plain chat with short lettered options (A/B/C/D) over popup/modal question UI. Confidence: 0.75
